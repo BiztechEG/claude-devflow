@@ -24,9 +24,8 @@ import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSy
 import { join, dirname, relative, resolve, extname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KIT_FILE, hashOf, kitTools, kitRecord } from './kit-tools.mjs';
-import { pluginOptions } from './user-settings.mjs';
+import { readDefaults, reviewDefaults as resolveReviewDefaults } from './user-settings.mjs';
 import { POLICIES, TOOLS, ruleBlock } from './review-policy.mjs';
-import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -57,22 +56,17 @@ const opt = (name) => args[name];
 const flag = (name) => args[name] === true;
 
 // devflow.json, or project-starter.json from before the rename when the new file does not exist yet.
-const globalFile = ['devflow.json', 'project-starter.json'].map((f) => join(homedir(), '.claude', f)).find((f) => existsSync(f)) ?? join(homedir(), '.claude', 'devflow.json');
-const defaults = existsSync(globalFile) ? JSON.parse(readFileSync(globalFile, 'utf8')) : {};
+let globalFile;
+let defaults;
+let resolved;
+try { ({ file: globalFile, data: defaults } = readDefaults()); resolved = resolveReviewDefaults(); } catch (e) { fail(e.message); }
 
 // Review defaults: plugin options (asked when the plugin was enabled, or set with /config) > devflow.json > built in.
 // Plugin options are plain strings; a value that is not one of the choices is ignored and reported by --show-defaults.
-const plug = pluginOptions();
-const pick = (v, ok) => (typeof v === 'string' && ok.includes(v.trim().toLowerCase()) ? v.trim().toLowerCase() : undefined);
-const reviewDefaults = {
-  policy: pick(plug.review_policy, POLICIES) ?? 'required',
-  tool: pick(plug.reviewer, TOOLS) ?? defaults.defaultReviewer ?? 'codex',
-  model: (typeof plug.reviewer_model === 'string' && plug.reviewer_model.trim()) || defaults.defaultReviewerModel || null,
-};
+// review-settings.mjs --global shows the same resolution (user-settings.mjs → reviewDefaults).
+const reviewDefaults = resolved.review;
 if (flag('show-defaults')) {
-  const ignored = [['review_policy', POLICIES], ['reviewer', TOOLS]]
-    .filter(([k, ok]) => plug[k] !== undefined && plug[k] !== '' && !pick(plug[k], ok)).map(([k]) => `${k}="${plug[k]}"`);
-  console.log(JSON.stringify({ review: reviewDefaults, from: { pluginOptions: Object.keys(plug).length > 0, defaultsFile: existsSync(globalFile) ? globalFile : null }, ignored }, null, 2));
+  console.log(JSON.stringify(resolved, null, 2));
   process.exit(0);
 }
 

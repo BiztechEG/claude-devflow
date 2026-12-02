@@ -565,6 +565,91 @@ u6('--apply');
 const procNew = read(up6, 'docs/process.md');
 ok(procNew.indexOf('<!-- devflow:sessions -->') !== -1 && procNew.indexOf('<!-- devflow:sessions -->') < procNew.indexOf('## 9.') && /current\s+docs\/process\.md/.test(u6().stdout), 'update: --apply adds the block before section 9; then it is current');
 
+// ── Codex batch 7 (kit 0.6.1) ──
+// KS7-01: verify counts lines: a deleted duplicate or a changed indentation fails.
+const sd7 = join(SCR, 'slim7');
+sc2(sd7, 'T', ['--preset', 'none']);
+appendFileSync(join(sd7, 'CLAUDE.md'), '- dup rule seven\n- dup rule seven\n  - nested rule seven\n');
+const slim7 = home6('home-slim7');
+const bkOf = (r) => r.stdout.match(/backed up to (.+)$/m)?.[1]?.trim();
+const b7a = node6(SL, ['backup', '--target', sd7], slim7);
+const b7b = node6(SL, ['backup', '--target', sd7], slim7);
+ok(b7a.status === 0 && b7b.status === 0 && bkOf(b7a) !== bkOf(b7b) && existsSync(join(bkOf(b7a), 'manifest.json')) && existsSync(join(bkOf(b7b), 'manifest.json')), 'KS7-02 slim: two backups made one after the other get two folders');
+const man7 = JSON.parse(readFileSync(join(bkOf(b7a), 'manifest.json'), 'utf8'));
+ok(man7.files.some((f) => /docs[\\/]history[\\/]README\.md$/.test(f.original)) && man7.files.some((f) => /docs[\\/]process\.md$/.test(f.original)), 'KS7-03 slim: the backup holds the destination files under docs/ too');
+const c7 = read(sd7, 'CLAUDE.md');
+writeFileSync(join(sd7, 'CLAUDE.md'), c7.replace('- dup rule seven\n- dup rule seven\n', '- dup rule seven\n'));
+const v7a = node6(SL, ['verify', '--backup', bkOf(b7a), '--target', sd7], slim7);
+ok(v7a.status === 1 && /dup rule seven/.test(v7a.stdout), 'KS7-01 slim: deleting one of two equal lines fails the verify');
+writeFileSync(join(sd7, 'CLAUDE.md'), c7.replace('  - nested rule seven', '- nested rule seven'));
+const v7b = node6(SL, ['verify', '--backup', bkOf(b7a), '--target', sd7], slim7);
+ok(v7b.status === 1 && /nested rule seven/.test(v7b.stdout), 'KS7-01 slim: a changed indentation fails the verify');
+writeFileSync(join(sd7, 'CLAUDE.md'), c7);
+// KS7-03: text lost in a destination that already existed is caught.
+const hist7 = read(sd7, 'docs/history/README.md');
+writeFileSync(join(sd7, 'docs/history/README.md'), '# History\n');
+const v7c = node6(SL, ['verify', '--backup', bkOf(b7a), '--target', sd7], slim7);
+ok(v7c.status === 1 && /lost/.test(v7c.stdout), 'KS7-03 slim: overwriting an existing destination fails the verify');
+writeFileSync(join(sd7, 'docs/history/README.md'), hist7);
+ok(node6(SL, ['verify', '--backup', bkOf(b7a), '--target', sd7], slim7).status === 0, 'slim: verify passes again once everything is back');
+
+// KS7-02: settings backups never overwrite each other (same second, or two projects' settings.local.json).
+const ms7 = [msProj, msProj, msBare].map((d) => node6(MS, ['apply', '--enable-in', d, '--plugins', 'k7@m'], msHome).stdout.match(/\(backup: (.+)\)/)?.[1]);
+ok(ms7.every((p) => p && existsSync(p)) && new Set(ms7).size === 3, `KS7-02 machine-setup: three settings backups, three files (${ms7.map((p) => p?.split(/[\\/]/).pop()).join(', ')})`);
+
+// KS7-04/05: the hook flags a compact window out of range and no longer asks for FORCE.
+let w7 = ''; try { w7 = JSON.parse(hook(cbClean, home6('home-sc-w7', { settings: { env: { ...GOOD_ENV, CLAUDE_CODE_AUTO_COMPACT_WINDOW: '5000' } } })).stdout).systemMessage; } catch { /* stays empty */ }
+ok(/auto-compact window/.test(w7), 'KS7-04 hook: a compact window of 5000 is reported');
+const noForce = { ...GOOD_ENV }; delete noForce.CLAUDE_CODE_SUBAGENT_MODEL_FORCE;
+ok(hook(cbClean, home6('home-sc-nf', { settings: { env: noForce } })).stdout === '', 'KS7-05 hook: FORCE missing (an older Claude Code) is not reported');
+
+// KS7-05: apply --env wanted writes FORCE only for a Claude Code that knows it (a fake claude on PATH).
+const fakeBin = (name, version) => {
+  const d = join(SCR, name);
+  rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'claude'), `#!/bin/sh\necho "${version} (Claude Code)"\n`, { mode: 0o755 });
+  writeFileSync(join(d, 'claude.cmd'), `@echo ${version} (Claude Code)\r\n`);
+  const env = home6(`home-${name}`);
+  for (const k of Object.keys(env)) if (/^path$/i.test(k)) delete env[k];
+  env.PATH = `${d}${process.platform === 'win32' ? ';' : ':'}${dirname(process.execPath)}`;
+  return env;
+};
+const setOf = (name) => JSON.parse(readFileSync(join(SCR, `home-${name}`, '.claude', 'settings.json'), 'utf8'));
+const msRun = (env, ...a) => spawnSync(process.execPath, [MS, 'apply', '--env', 'wanted', ...a], { encoding: 'utf8', env });
+const fOld = msRun(fakeBin('claude-old', '2.1.100'));
+const fNew = msRun(fakeBin('claude-new', '2.1.300'));
+const fForce = msRun(fakeBin('claude-old2', '2.1.100'), '--force-model');
+ok(fOld.status === 0 && !('CLAUDE_CODE_SUBAGENT_MODEL_FORCE' in setOf('claude-old').env) && /FORCE left out/.test(fOld.stdout) && setOf('claude-old').env.CLAUDE_CODE_SUBAGENT_MODEL === 'sonnet', 'KS7-05 machine-setup: an older Claude Code gets no FORCE, and is told why');
+ok(fNew.status === 0 && setOf('claude-new').env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE === '1' && fForce.status === 0 && setOf('claude-old2').env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE === '1', 'KS7-05 machine-setup: 2.1.257+ gets FORCE; --force-model writes it anyway');
+
+// KS7-06: a POSIX absolute @import is counted.
+const imp7 = join(SCR, 'imp7');
+rmSync(imp7, { recursive: true, force: true }); mkdirSync(imp7, { recursive: true });
+writeFileSync(join(imp7, 'extra.md'), 'imported\n');
+const posix7 = join(imp7, 'extra.md').replace(/^[A-Za-z]:/, '').replace(/\\/g, '/');
+writeFileSync(join(imp7, 'CLAUDE.md'), `# T\n\nSee @${posix7}\n`);
+const cbUrl = new URL(`file:///${join(KIT, 'template/core/tools/checks/context-budget.mjs').replace(/\\/g, '/').replace(/^\//, '')}`).href;
+const imp7r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(cbUrl)}); console.log(JSON.stringify(m.instructionFiles(process.argv[1]).map((r) => r.rel)));`, imp7], { encoding: 'utf8', cwd: imp7 });
+ok(/extra\.md/.test(imp7r.stdout), `KS7-06 context: @${posix7} is counted (${imp7r.stdout.trim() || imp7r.stderr.trim()})`);
+
+// KS7-07: update still reports the budget rows when the projects folder exists without this project.
+const updMem = home6('home-upd7');
+mkdirSync(join(SCR, 'home-upd7', '.claude', 'projects', 'some-other-project', 'memory'), { recursive: true });
+const u7 = spawnSync('node', [`${KIT}/scripts/update.mjs`, '--target', up6], { encoding: 'utf8', env: updMem });
+ok(/Context budget:\r?\n\s+OK\s+CLAUDE\.md: \d+ lines/.test(u7.stdout), 'KS7-07 update: a real budget row is printed when no memory folder matches');
+
+// KS7-08/09: --global shows the defaults exactly as scaffold uses them; model default beats an old devflow.json model.
+const g7 = home6('home-g7', { devflow: { defaultReviewer: 'opencode', defaultReviewerModel: 'old-model' }, settings: { theme: 'dark' } });
+const g7show = () => JSON.parse(node6(RS, ['show', '--global', '--json'], g7).stdout);
+const g7scaf = () => JSON.parse(spawnSync('node', [`${KIT}/scripts/scaffold.mjs`, '--show-defaults'], { encoding: 'utf8', env: g7 }).stdout).review;
+const g7a = g7show();
+ok(g7a.tool === 'opencode' && g7a.model === 'old-model' && /devflow\.json$/.test(g7a.from.defaultsFile ?? '') && JSON.stringify({ policy: g7a.policy, tool: g7a.tool, model: g7a.model }) === JSON.stringify(g7scaf()), 'KS7-09 review-settings: --global shows devflow.json values, the same as scaffold');
+const g7m = node6(RS, ['model', 'default', '--global'], g7);
+ok(g7m.status === 0 && /model old-model → default/.test(g7m.stdout) && g7show().model === null && g7scaf().model === null, 'KS7-08 review-settings: model default --global wins over defaultReviewerModel');
+const g7bad = home6('home-g7bad', { devflow: { defaultReviewer: 'gpt' } });
+const g7b = JSON.parse(node6(RS, ['show', '--global', '--json'], g7bad).stdout);
+ok(g7b.tool === 'codex' && g7b.ignored.some((i) => i.startsWith('defaultReviewer="gpt"')), 'KS7-09 review-settings: a bad defaultReviewer is ignored and reported, as scaffold does');
+
 // run-review.sh refuses when review is off (needs Git Bash on Windows; skipped when only another bash is found).
 const bashV = spawnSync('bash', ['--version'], { encoding: 'utf8' });
 if (bashV.status === 0 && (process.platform !== 'win32' || /msys|cygwin/i.test(bashV.stdout))) {

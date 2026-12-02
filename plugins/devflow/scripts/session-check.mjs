@@ -26,9 +26,8 @@ export const WANTED_ENV = {
 export function missingSettings(env) {
   const out = [];
   if (!env.CLAUDE_CODE_SUBAGENT_MODEL) out.push('subagent model');
-  if (env.CLAUDE_CODE_SUBAGENT_MODEL && env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE !== '1') out.push('subagent model not forced');
   const w = Number(String(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? '').replace(/k$/i, '000'));
-  if (!w || w > 200000) out.push('auto-compact window');
+  if (!Number.isInteger(w) || w < 100000 || w > 200000) out.push('auto-compact window');
   return out;
 }
 

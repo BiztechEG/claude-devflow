@@ -103,8 +103,10 @@ console.log(`  ${(processState === 'none' ? 'skip' : processState).padEnd(8)} do
 // Reports only: the context budget and the review policy.
 function report() {
   let rows = [];
-  try { rows = checkProject(target, { memoryFile: memoryFileOf(target) }); } catch { rows = []; }
+  let memoryFile = null;
+  try { memoryFile = memoryFileOf(target); } catch { memoryFile = null; }
   console.log('\nContext budget:');
+  try { rows = checkProject(target, { memoryFile }); } catch (e) { console.log(`  could not measure (${e.message})`); }
   for (const r of rows) console.log(`  ${r.level.toUpperCase().padEnd(4)} ${r.text}`);
   if (rows.some((r) => r.level !== 'ok')) console.log('  → over budget: /devflow:slim moves the extra text out verbatim (with a backup).');
   let cfg = {};

@@ -4,10 +4,11 @@
  *
  *   node machine-setup.mjs status [--project <dir>] [--compact 200000|150000] [--json]
  *        Claude Code version, env current vs wanted, plugins (enabled where), MCP servers. Writes nothing.
- *   node machine-setup.mjs apply [--env wanted|K=V,K=V] [--compact <n>] [--disable a@m,b@m]
+ *   node machine-setup.mjs apply [--env wanted|K=V,K=V] [--compact <n>] [--force-model] [--disable a@m,b@m]
  *        [--enable-in <project dir> --plugins a@m,b@m]
  *        Backs up, then merges into ~/.claude/settings.json (env, enabledPlugins false) and into
- *        <project>/.claude/settings.local.json (enabledPlugins true). Never drops a key.
+ *        <project>/.claude/settings.local.json (enabledPlugins true). Never drops a key. --env wanted leaves
+ *        CLAUDE_CODE_SUBAGENT_MODEL_FORCE out on a Claude Code older than 2.1.257 (or unknown); --force-model writes it anyway.
  *
  * Wanted env: CLAUDE_CODE_SUBAGENT_MODEL=sonnet, CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (Claude Code 2.1.257+),
  * CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 (150000 once CLAUDE.md is small). Node 18+, no packages.
@@ -87,8 +88,15 @@ if (cmd === 'status') {
 const userPatch = {};
 const envArg = val('env');
 if (envArg) {
-  if (envArg === 'wanted') userPatch.env = { ...WANTED };
-  else {
+  if (envArg === 'wanted') {
+    userPatch.env = { ...WANTED };
+    // FORCE only where Claude Code knows it (an unknown version counts as too old).
+    const v = versionOf(claude(['--version']));
+    if (!atLeast(v, MIN_FORCE) && !argv.includes('--force-model')) {
+      delete userPatch.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE;
+      console.log(`! CLAUDE_CODE_SUBAGENT_MODEL_FORCE left out: Claude Code ${v ? v.join('.') : 'version unknown'}, it needs ${MIN_FORCE.join('.')} or later (update Claude Code, then run this again; --force-model writes it anyway).`);
+    }
+  } else {
     userPatch.env = {};
     for (const kv of list(envArg)) {
       const m = kv.match(/^([A-Z][A-Z0-9_]*)=(.*)$/);

@@ -6,7 +6,7 @@
  * Tokens are estimated as bytes / 4; the real count is often about 40% higher (Arabic text and code more).
  * Node 18+, no packages.
  */
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, resolve, isAbsolute, relative } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -41,7 +41,7 @@ export function importsOf(file, depth = 0, seen = new Set()) {
     if (/^\s*(```|~~~)/.test(raw)) { fence = !fence; continue; }
     if (fence) continue;
     const line = raw.replace(/`[^`]*`/g, '');
-    for (const m of line.matchAll(/(?:^|\s)@((?:~[\\/]|\.{1,2}[\\/]|[\w-])[^\s`'")\]]*)/g)) {
+    for (const m of line.matchAll(/(?:^|\s)@((?:~[\\/]|\.{1,2}[\\/]|[\\/]|[\w-])[^\s`'")\]]*)/g)) {
       let p = m[1].replace(/[.,;:]+$/, '');
       p = p.startsWith('~') ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : resolve(dirname(file), p);
       if (!existsSync(p) || !statSync(p).isFile() || seen.has(p)) continue;
@@ -117,8 +117,11 @@ export function repoRoot(dir) {
 /** Claude Code names a project's folder after its path, every character other than a letter or digit becoming "-". */
 export const slugOf = (path) => path.replace(/[^A-Za-z0-9]/g, '-');
 
-/** The MEMORY.md of the project at dir, or null. The folder name is matched without case (drive letters differ). */
-export function memoryFileOf(dir, readdir) {
+// Folder names are matched without case only where the file system ignores case (Windows drive letters differ).
+const CASELESS = process.platform === 'win32' || process.platform === 'darwin';
+
+/** The MEMORY.md of the project at dir, or null. */
+export function memoryFileOf(dir, readdir = readdirSync) {
   const projects = join(configDir(), 'projects');
   if (!existsSync(projects)) return null;
   const candidates = [...new Set([repoRoot(dir), resolve(dir)])].map(slugOf);
@@ -126,6 +129,7 @@ export function memoryFileOf(dir, readdir) {
   for (const slug of candidates) {
     const direct = join(projects, slug, 'memory', 'MEMORY.md');
     if (existsSync(direct)) return direct;
+    if (!CASELESS) continue;
     names ??= readdir(projects);
     const hit = names.find((n) => n.toLowerCase() === slug.toLowerCase());
     if (hit && existsSync(join(projects, hit, 'memory', 'MEMORY.md'))) return join(projects, hit, 'memory', 'MEMORY.md');

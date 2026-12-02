@@ -4,16 +4,17 @@
  * (MEMORY.md) by moving text, verbatim, to the files where it belongs. Works on any project, made with devflow or not.
  *
  *   node slim.mjs measure [--target <dir>] [--json]    sizes against the budgets, CLAUDE.md by section, MEMORY.md long lines
- *   node slim.mjs backup  [--target <dir>]             copies the files (and the memory folder) outside the repository
+ *   node slim.mjs backup  [--target <dir>] [--into a,b]
+ *        copies every file text may move from or to (root Markdown, docs/, .claude/, the memory folder, the context
+ *        files with their imports, NEXT.md, --into) outside the repository, before anything is changed.
  *   node slim.mjs verify  --backup <dir> [--target <dir>] [--into a,b]
- *        every non-empty line of each backed-up file must still exist (trimmed) in the new version of that file or in
- *        another Markdown file of the project (root, docs/, the memory folder, and --into); exit 1 if one is missing.
- *        Prints the sizes before and after.
+ *        every non-empty line of the backed-up files must exist in the project now at least as many times as before
+ *        (trailing spaces ignored, indentation kept); exit 1 if one is missing. Prints the sizes before and after.
  *
  * Backups go to ~/.claude/devflow-backups/<project>/<time>/ with manifest.json (original path of each file).
  * Tokens are bytes / 4; the real count is often about 40% higher. Node 18+, no packages.
  */
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, copyFileSync, constants } from 'node:fs';
 import { join, resolve, relative, dirname, extname } from 'node:path';
 import {
   checkProject, instructionFiles, memoryFileOf, configDir, slugOf, repoRoot, measureFile,
@@ -75,82 +76,107 @@ if (cmd === 'measure') {
   process.exit(0);
 }
 
-if (cmd === 'backup') {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const dir = join(configDir(), 'devflow-backups', slugOf(repoRoot(target)), stamp);
-  const files = [...slimFiles()];
-  if (memoryFile) {
-    const memDir = dirname(memoryFile);
-    for (const n of readdirSync(memDir)) if (statSync(join(memDir, n)).isFile()) files.push(join(memDir, n));
+// ─── backup and verify ───────────────────────────────────────────────────────
+// The pool: every file text may move from or to. Markdown and text files at the root, under docs/ and .claude/
+// (no dependency folders), the whole memory folder, the instruction files and their imports, NEXT.md, and --into.
+const SKIP = new Set(['node_modules', '.git', 'bin', 'obj', 'vendor', 'dist', 'build', '.next', 'devflow-backups']);
+const isText = (n) => ['.md', '.txt'].includes(extname(n).toLowerCase());
+function walk(dir, add, depth = 0, all = false) {
+  if (!existsSync(dir) || depth > 8) return;
+  for (const n of readdirSync(dir)) {
+    if (SKIP.has(n)) continue;
+    const full = join(dir, n);
+    const st = statSync(full);
+    if (st.isDirectory()) walk(full, add, depth + 1, all);
+    else if (all || isText(n)) add(full);
   }
-  if (!files.length) fail('nothing to back up: no CLAUDE.md, NEXT.md or MEMORY.md here.');
-  mkdirSync(dir, { recursive: true });
-  const manifest = { target, made: new Date().toISOString(), memoryFile, files: [] };
-  files.forEach((f, i) => {
-    const copy = `${String(i).padStart(3, '0')}-${f.split(/[\\/]/).pop()}`;
-    copyFileSync(f, join(dir, copy));
-    manifest.files.push({ original: f, copy, ...measureFile(f) });
+}
+const intoList = (s) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+function pool(into, memory) {
+  const files = new Set();
+  const add = (f) => files.add(resolve(f));
+  for (const n of readdirSync(target)) if (isText(n) && statSync(join(target, n)).isFile()) add(join(target, n));
+  walk(join(target, 'docs'), add);
+  walk(join(target, '.claude'), add);
+  if (memory && existsSync(dirname(memory))) walk(dirname(memory), add, 0, true);
+  for (const f of slimFiles()) add(f);
+  for (const f of into) {
+    const p = resolve(target, f);
+    if (!existsSync(p)) fail(`--into ${f}: not found.`);
+    statSync(p).isDirectory() ? walk(p, add) : add(p);
+  }
+  return [...files].sort();
+}
+// A line as it is compared: trailing spaces and CR do not count, leading indentation does.
+const linesOf = (text) => text.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+function count(map, text, where) {
+  linesOf(text).forEach((l) => {
+    const e = map.get(l);
+    if (e) e.n++; else map.set(l, { n: 1, where });
   });
-  writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+if (cmd === 'backup') {
+  const into = intoList(val('into'));
+  const files = pool(into, memoryFile);
+  if (!slimFiles().length && !memoryFile) fail('nothing to back up: no CLAUDE.md, NEXT.md or MEMORY.md here.');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const parent = join(configDir(), 'devflow-backups', slugOf(repoRoot(target)));
+  mkdirSync(parent, { recursive: true });
+  let dir;
+  for (let i = 0; ; i++) {
+    dir = join(parent, i ? `${stamp}-${i}` : stamp);
+    try { mkdirSync(dir); break; } catch (e) { if (e.code !== 'EEXIST' || i > 50) throw e; }
+  }
+  const slim = new Set(slimFiles().map((f) => resolve(f)).concat(memoryFile ? [resolve(memoryFile)] : []));
+  const manifest = { target, made: new Date().toISOString(), memoryFile, into, files: [] };
+  files.forEach((f, i) => {
+    const copy = `${String(i).padStart(4, '0')}-${f.split(/[\\/]/).pop()}`;
+    copyFileSync(f, join(dir, copy), constants.COPYFILE_EXCL);
+    manifest.files.push({ original: f, copy, slim: slim.has(f), ...measureFile(f) });
+  });
+  writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
   console.log(`✔ ${files.length} files backed up to ${dir}`);
+  console.log(`  (the context files, every Markdown file under the root, docs/ and .claude/, and the memory folder: the destinations too)`);
   console.log(`  restore one: copy it back from there (manifest.json names the original path)`);
   process.exit(0);
 }
 
-// verify
+// verify: every non-empty line of the pool before the move must exist at least as many times after it.
 const backup = val('backup');
 if (!backup || !existsSync(join(backup, 'manifest.json'))) fail('--backup <dir> must be a folder made by "slim.mjs backup" (it holds manifest.json).');
 const manifest = JSON.parse(readFileSync(join(backup, 'manifest.json'), 'utf8'));
+const extra = intoList(val('into')).filter((f) => !(manifest.into ?? []).includes(f));
+const memNow = manifest.memoryFile && existsSync(manifest.memoryFile) ? manifest.memoryFile : null;
+const after = new Set(pool([...(manifest.into ?? []), ...extra], manifest.memoryFile ?? memNow));
+for (const f of manifest.files) if (existsSync(f.original)) after.add(resolve(f.original));
 
-// Where moved text may now live: every Markdown file at the root and under docs/ (no dependency folders),
-// the memory folder, and the files given with --into.
-const pool = new Set();
-const walk = (dir, depth = 0) => {
-  if (!existsSync(dir) || depth > 8) return;
-  for (const n of readdirSync(dir)) {
-    if (['node_modules', '.git', 'bin', 'obj', 'vendor', 'dist', 'build', '.next'].includes(n)) continue;
-    const full = join(dir, n);
-    const st = statSync(full);
-    if (st.isDirectory()) walk(full, depth + 1);
-    else if (['.md', '.txt'].includes(extname(n).toLowerCase())) pool.add(full);
-  }
-};
-for (const n of readdirSync(target)) if (/\.md$/i.test(n) && statSync(join(target, n)).isFile()) pool.add(join(target, n));
-walk(join(target, 'docs'));
-walk(join(target, '.claude'));
-if (manifest.memoryFile && existsSync(dirname(manifest.memoryFile))) walk(dirname(manifest.memoryFile));
-for (const f of (val('into') ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
-  const p = resolve(target, f);
-  if (!existsSync(p)) fail(`--into ${f}: not found.`);
-  statSync(p).isDirectory() ? walk(p) : pool.add(p);
+const was = new Map();
+for (const f of manifest.files) count(was, readFileSync(join(backup, f.copy), 'utf8'), f.original);
+const now = new Map();
+for (const f of after) count(now, readFileSync(f, 'utf8'), f);
+
+const lost = [];
+for (const [l, e] of was) {
+  const have = now.get(l)?.n ?? 0;
+  if (have < e.n) lost.push({ l, missing: e.n - have, where: e.where });
 }
-for (const f of manifest.files) if (existsSync(f.original)) pool.add(f.original);
-
-const have = new Set();
-for (const f of pool) for (const l of readFileSync(f, 'utf8').split(/\r?\n/)) if (l.trim()) have.add(l.trim());
-
-let missing = 0;
-const sizes = [];
-for (const f of manifest.files) {
-  const old = readFileSync(join(backup, f.copy), 'utf8').split(/\r?\n/);
-  const lost = old.map((l, i) => ({ n: i + 1, l: l.trim() })).filter((x) => x.l && !have.has(x.l));
-  if (lost.length) {
-    missing += lost.length;
-    console.log(`✕ ${f.original}: ${lost.length} line(s) of the old file are nowhere now:`);
-    for (const x of lost.slice(0, 20)) console.log(`    old line ${x.n}: ${x.l.length > 120 ? `${x.l.slice(0, 117)}...` : x.l}`);
-    if (lost.length > 20) console.log(`    ... and ${lost.length - 20} more`);
-  }
-  const now = measureFile(f.original);
-  sizes.push({ file: f.original, before: f, after: now });
+if (extra.length) console.log(`! --into ${extra.join(', ')} was not in the backup: what it held before cannot be checked (give --into to backup too).`);
+if (lost.length) {
+  const n = lost.reduce((a, x) => a + x.missing, 0);
+  console.log(`✕ ${n} line(s) of the old files are nowhere now (or fewer times than before):`);
+  for (const x of lost.slice(0, 30)) console.log(`    ${x.missing > 1 ? `${x.missing}× ` : ''}${relative(target, x.where).startsWith('..') ? x.where : relative(target, x.where)}: ${x.l.length > 120 ? `${x.l.slice(0, 117)}...` : x.l}`);
+  if (lost.length > 30) console.log(`    ... and ${lost.length - 30} more`);
 }
 
 console.log('\nBefore → after (tokens are bytes / 4; real counts are often ~40% higher):');
-for (const s of sizes) {
-  if (s.after && s.after.bytes === s.before.bytes) continue;
-  console.log(`  ${relative(target, s.file).startsWith('..') ? s.file : relative(target, s.file)}: ${s.before.lines} lines ${kb(s.before.bytes)} ${tk(s.before.tokens)} → ${s.after ? `${s.after.lines} lines ${kb(s.after.bytes)} ${tk(s.after.tokens)}` : 'removed'}`);
+for (const f of manifest.files) {
+  const a = measureFile(f.original);
+  if (a && a.bytes === f.bytes) continue;
+  console.log(`  ${relative(target, f.original).startsWith('..') ? f.original : relative(target, f.original)}: ${f.lines} lines ${kb(f.bytes)} ${tk(f.tokens)} → ${a ? `${a.lines} lines ${kb(a.bytes)} ${tk(a.tokens)}` : 'removed'}`);
 }
-const every = checkProject(target, { memoryFile: manifest.memoryFile && existsSync(manifest.memoryFile) ? manifest.memoryFile : undefined });
+const every = checkProject(target, { memoryFile: memNow ?? undefined });
 console.log('\nBudgets now:');
 for (const r of every) console.log(`  ${r.level.toUpperCase().padEnd(4)}  ${r.text}`);
-if (missing) { console.log(`\n✕ ${missing} line(s) lost: put them back (from ${backup}) before going on.`); process.exit(1); }
-console.log('\n✔ Every non-empty line of the old files still exists in the project.');
+if (lost.length) { console.log(`\n✕ ${lost.reduce((a, x) => a + x.missing, 0)} line(s) lost: put them back (from ${backup}) before going on.`); process.exit(1); }
+console.log('\n✔ Every non-empty line of the old files still exists in the project, as many times as before.');

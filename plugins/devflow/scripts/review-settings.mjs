@@ -15,7 +15,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { POLICIES, TOOLS, policyOf, ruleBlock, RULE_RE, OLD_RULE_RE } from './review-policy.mjs';
-import { pluginOptions, mergeInto, userSettingsFile, PLUGIN_ID } from './user-settings.mjs';
+import { reviewDefaults, mergeInto, userSettingsFile, PLUGIN_ID } from './user-settings.mjs';
 
 const argv = process.argv.slice(2);
 const fail = (m) => { console.error(`✕ ${m}`); process.exit(1); };
@@ -40,16 +40,23 @@ else if (cmd === 'tool') {
 
 // ─── Machine defaults for new projects ───────────────────────────────────────
 if (global) {
-  const o = pluginOptions();
-  const now = { policy: o.review_policy || 'required', tool: o.reviewer || 'codex', model: o.reviewer_model || null };
+  // The defaults exactly as a new project would get them (plugin options, then devflow.json, then built in).
+  let resolved;
+  try { resolved = reviewDefaults(); } catch (e) { fail(e.message); }
+  const now = resolved.review;
   if (!change) {
-    if (has('json')) console.log(JSON.stringify(now, null, 2));
-    else console.log(`Defaults for new projects (${userSettingsFile()} → pluginConfigs["${PLUGIN_ID}"].options):\n  policy ${now.policy} · tool ${now.tool} · model ${now.model ?? "the tool's default"}`);
+    if (has('json')) console.log(JSON.stringify({ ...now, from: resolved.from, ignored: resolved.ignored }, null, 2));
+    else {
+      console.log(`Defaults for new projects: policy ${now.policy} · tool ${now.tool} · model ${now.model ?? "the tool's default"}`);
+      console.log(`  from ${userSettingsFile()} → pluginConfigs["${PLUGIN_ID}"].options${resolved.from.defaultsFile ? `, then ${resolved.from.defaultsFile}` : ''}, then the built-in defaults`);
+      for (const i of resolved.ignored) console.log(`  ! ignored (not a valid choice): ${i}`);
+    }
     process.exit(0);
   }
   const patch = {};
   if ('policy' in change) patch.review_policy = change.policy;
   if ('tool' in change) patch.reviewer = change.tool;
+  // "" = the tool's own model; it also wins over defaultReviewerModel in devflow.json.
   if ('model' in change) patch.reviewer_model = change.model ?? '';
   const after = { ...now, ...change };
   console.log(`${dryRun ? '[dry run] ' : ''}defaults for new projects: policy ${now.policy} → ${after.policy} · tool ${now.tool} → ${after.tool} · model ${now.model ?? 'default'} → ${after.model ?? 'default'}`);

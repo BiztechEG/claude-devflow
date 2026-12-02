@@ -2,7 +2,21 @@
 
 Changes to the devflow plugin. Versions follow [Semantic Versioning](https://semver.org/); the version is `plugins/devflow/.claude-plugin/plugin.json` → `version`. Existing projects pick up tool changes with `/devflow:update`.
 
-## [0.6.0] - Unreleased
+## [0.6.1] - 2026-12-02
+
+Fixes from the review of 0.6.0.
+
+### Fixed
+- **`/devflow:slim` verify** counts lines: the project must hold every old line at least as many times as before, so a deleted duplicate or a changed indentation fails. Trailing spaces still do not count.
+- **`/devflow:slim` backup** also copies the files text may move into (the Markdown files of the root, `docs/` and `.claude/`, the whole memory folder, and `--into`), so an overwritten destination is caught and can be restored. Each backup gets its own folder, and no copy is ever overwritten.
+- **Settings backups** (`/devflow:machine-setup`, `/devflow:review-settings --global`) carry a hash of the file's full path, so two projects' `settings.local.json`, or two backups in the same second, no longer overwrite each other.
+- **The SessionStart hook** reports an auto-compact window below 100000 or not a whole number. It no longer asks for `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, which older Claude Code versions do not know.
+- **`/devflow:machine-setup apply --env wanted`** writes `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` only when `claude --version` is 2.1.257 or later, and says why when it leaves it out; `--force-model` writes it anyway.
+- **Context budget** counts POSIX absolute imports (`@/path/file.md`). Memory folders are matched without case only on Windows and macOS.
+- **`/devflow:update`** prints the budget rows when `~/.claude/projects` exists but holds no folder for the project.
+- **`/devflow:review-settings --global`** shows the defaults as a new project would get them, `~/.claude/devflow.json` included, and lists ignored values. `model default --global` now also wins over `defaultReviewerModel` in `devflow.json`. A `defaultReviewer` that is not a known tool is ignored and reported (`scaffold.mjs --show-defaults`) instead of stopping the scaffold.
+
+## [0.6.0] - 2026-12-02
 
 Keeping Claude Code usage down, in every project and on every machine, and review settings you can change.
 
