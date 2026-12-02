@@ -3,21 +3,26 @@
  * Helpers for /devflow:machine-setup: the Claude Code settings that keep usage down on this machine.
  *
  *   node machine-setup.mjs status [--project <dir>] [--compact 200000|150000] [--json]
- *        Claude Code version, env current vs wanted, plugins (enabled where), MCP servers. Writes nothing.
- *   node machine-setup.mjs apply [--env wanted|K=V,K=V] [--compact <n>] [--force-model] [--disable a@m,b@m]
- *        [--enable-in <project dir> --plugins a@m,b@m]
+ *        Claude Code version, env current vs wanted, effort levels, plugins (enabled where), MCP servers. Writes nothing.
+ *   node machine-setup.mjs apply [--env wanted|K=V,K=V] [--compact <n>] [--force-model] [--effort low|medium|high|xhigh]
+ *        [--disable a@m,b@m] [--enable-in <project dir> --plugins a@m,b@m]
  *        Backs up, then merges into ~/.claude/settings.json (env, enabledPlugins false) and into
  *        <project>/.claude/settings.local.json (enabledPlugins true). Never drops a key. --env wanted leaves
  *        CLAUDE_CODE_SUBAGENT_MODEL_FORCE out on a Claude Code older than 2.1.257 (or unknown); --force-model writes it anyway.
  *
  * Wanted env: CLAUDE_CODE_SUBAGENT_MODEL=sonnet, CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (Claude Code 2.1.257+),
- * CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 (150000 once CLAUDE.md is small). Node 18+, no packages.
+ * CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 (150000 once CLAUDE.md is small).
+ * --effort sets the default effort level: the top-level effortLevel (older models) and the effortLevel of every model
+ * already listed in modelSettings (the per-model level /effort saves, which wins over the top-level key). Models with no
+ * saved level start at their own default (medium on the 5.5 models). devflow:deep and devflow:quick raise or lower it
+ * for one turn. Node 18+, no packages.
  */
 import { existsSync, readFileSync, appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { readSettings, mergeInto, userSettingsFile, configDir } from './user-settings.mjs';
+import { claude, versionOf, atLeast, MIN_FORCE, EFFORT_LEVELS } from './claude-cli.mjs';
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -29,15 +34,15 @@ if (!['status', 'apply'].includes(cmd ?? '')) fail('Usage: node machine-setup.mj
 const compact = val('compact') ?? '200000';
 if (!/^\d+$/.test(compact) || Number(compact) < 100000) fail('--compact needs a whole number of tokens, 100000 or more (for example 200000 or 150000).');
 const WANTED = { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: compact };
-const MIN_FORCE = [2, 1, 257];
+const effortArg = val('effort');
+if (effortArg !== undefined && !EFFORT_LEVELS.includes(effortArg)) fail(`--effort ${effortArg}: use ${EFFORT_LEVELS.join(', ')} (max cannot be saved in settings).`);
 
-// The claude CLI: fixed arguments only. On Windows it may be a .cmd shim, which needs a shell.
-const claude = (args) => {
-  const r = spawnSync('claude', args, { encoding: 'utf8', shell: process.platform === 'win32', timeout: 60000 });
-  return r.status === 0 ? r.stdout : null;
-};
-const versionOf = (s) => s?.match(/(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number) ?? null;
-const atLeast = (v, min) => !!v && (v[0] - min[0] || v[1] - min[1] || v[2] - min[2]) >= 0;
+/** The saved effort levels: { top, models: { id: level }, env }. env (CLAUDE_CODE_EFFORT_LEVEL) beats every other source. */
+const effortOf = (user) => ({
+  top: user.effortLevel ?? null,
+  models: Object.fromEntries(Object.entries(user.modelSettings ?? {}).filter(([, v]) => v?.effortLevel).map(([k, v]) => [k, v.effortLevel])),
+  env: user.env?.CLAUDE_CODE_EFFORT_LEVEL ?? process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null,
+});
 
 if (cmd === 'status') {
   const project = resolve(val('project') ?? '.');
@@ -66,6 +71,7 @@ if (cmd === 'status') {
     forceSupported: atLeast(version, MIN_FORCE),
     userSettings: userFile,
     env,
+    effort: effortOf(user),
     enabledPluginsUser: user.enabledPlugins ?? {},
     plugins: plugins?.map?.((p) => ({ id: p.id ?? p.name, version: p.version, scope: p.scope, enabled: p.enabled })) ?? null,
     mcp,
@@ -75,6 +81,9 @@ if (cmd === 'status') {
   console.log(`User settings: ${userFile}`);
   console.log('Env (current → wanted):');
   for (const e of env) console.log(`  ${e.ok ? 'ok  ' : 'SET '} ${e.key}: ${e.now ?? '(not set)'} → ${e.want}`);
+  const ef = report.effort;
+  console.log(`Effort (saved defaults): top-level ${ef.top ?? '(not set)'}${Object.keys(ef.models).length ? ` · per model: ${Object.entries(ef.models).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}`);
+  if (ef.env) console.log(`  ! CLAUDE_CODE_EFFORT_LEVEL=${ef.env} wins over every other level, devflow:deep and devflow:quick included: remove it from env to let them work.`);
   console.log('Plugins installed (claude plugin list):');
   if (!report.plugins) console.log('  (could not run "claude plugin list --json")');
   else for (const p of report.plugins) console.log(`  ${p.enabled ? 'on ' : 'off'}  ${p.id}  ${p.version ?? ''}  scope ${p.scope ?? '?'}${p.id in report.enabledPluginsUser ? `  (user settings: ${report.enabledPluginsUser[p.id]})` : ''}`);
@@ -112,13 +121,21 @@ if (disable.length) userPatch.enabledPlugins = Object.fromEntries(disable.map((i
 const enableIn = val('enable-in');
 const enable = list(val('plugins'));
 if (enableIn && !enable.length) fail('--enable-in needs --plugins a@m,b@m.');
-if (!Object.keys(userPatch).length && !enableIn) fail('nothing to apply: give --env, --disable or --enable-in.');
+if (effortArg) {
+  let user;
+  try { user = readSettings(userSettingsFile()); } catch (e) { fail(e.message); }
+  userPatch.effortLevel = effortArg;
+  const models = Object.keys(effortOf(user).models);
+  if (models.length) userPatch.modelSettings = Object.fromEntries(models.map((m) => [m, { effortLevel: effortArg }]));
+}
+if (!Object.keys(userPatch).length && !enableIn) fail('nothing to apply: give --env, --effort, --disable or --enable-in.');
 
 try {
   if (Object.keys(userPatch).length) {
     const { backup } = mergeInto(userSettingsFile(), userPatch);
     console.log(`✔ ${userSettingsFile()} merged${backup ? ` (backup: ${backup})` : ' (new file)'}`);
     if (userPatch.env) for (const [k, v] of Object.entries(userPatch.env)) console.log(`    env ${k}=${v}`);
+    if (userPatch.effortLevel) console.log(`    effortLevel ${userPatch.effortLevel}${userPatch.modelSettings ? ` (and modelSettings: ${Object.keys(userPatch.modelSettings).join(', ')})` : ''}`);
     for (const id of disable) console.log(`    enabledPlugins ${id}: false`);
   }
   if (enableIn) {

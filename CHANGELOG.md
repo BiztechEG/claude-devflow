@@ -2,6 +2,33 @@
 
 Changes to the devflow plugin. Versions follow [Semantic Versioning](https://semver.org/); the version is `plugins/devflow/.claude-plugin/plugin.json` → `version`. Existing projects pick up tool changes with `/devflow:update`.
 
+## [0.7.0] - 2026-12-02
+
+Help, a health check, effort that follows the task, and a reminder to start a new conversation per card.
+
+### Added
+- **`/devflow:doctor`** checks the machine and the project without changing anything, and names the command that fixes each problem. Each row is OK, WARN, FAIL or INFO. It covers:
+  - the machine: Node, Claude Code, the usage settings, `CLAUDE_CODE_EFFORT_LEVEL`, the saved effort levels and the review defaults;
+  - the project: kit tools behind the plugin, the context budget, a missed hand-off, board warnings, the reviewer on PATH and Git.
+
+  `--json` prints a report; exit 1 on a FAIL. A settings or config file of the wrong shape is a FAIL row, not a crash, and `git status` runs without optional locks, so doctor never writes `.git/index`.
+- **`/devflow:help`** lists the commands in the project's reply language, the usual order of work, and where the project stands (board counts, next card, `NEXT.md`, review). A script writes it, so it costs few tokens.
+- **`devflow:deep` and `devflow:quick`**: skills that Claude invokes by itself to set the effort for the rest of the turn. `devflow:deep` sets `xhigh` before a hard task (design, a hidden bug, security, migrations, a large refactor). `devflow:quick` sets `low` before a small one (a text edit, a rename, a short question).
+  - A new project's `CLAUDE.md` has an "Effort follows the task" rule naming both skills. In live trials, Claude invoked them only once the descriptions said "invoke first" and that rule was in place.
+  - For existing projects, `/devflow:update` and `/devflow:doctor` point out a `CLAUDE.md` without the rule, and the update skill offers to add that one line after a yes.
+  - On a one-command task Claude may skip `devflow:quick`, which costs nothing.
+- **`/devflow:machine-setup --effort low|medium|high|xhigh`** saves the default effort: the top-level `effortLevel` and every per-model level already saved in `modelSettings`. `status` shows the saved levels and warns when `CLAUDE_CODE_EFFORT_LEVEL` overrides them.
+- **Missed hand-off**: the SessionStart line and `/devflow:doctor` point it out when a card file (one the board reads) changed more than 10 minutes after `NEXT.md` was last written. It is a hint, not proof: a checkout that changes cards but not `NEXT.md` looks the same. Times in the future are ignored.
+
+### Changed
+- **Effort per command** (skill frontmatter):
+  - `high`: `/devflow:review`, `/devflow:kickoff`, `/devflow:slim` and the `devflow:reviewer` agent;
+  - `low`: `/devflow:summary`, `/devflow:set-language`, `/devflow:doctor` and `/devflow:help`;
+  - no setting: the skills Claude may run in the middle of work (`card`, `request`, `question`, `decision`, `review-settings`), because a skill's effort lasts for the rest of the turn.
+- **One card, one conversation**: after `card done`, after `pr merge` and in the summary, Claude ends with "`/devflow:handoff`, then `/clear`". Claude cannot clear the conversation or open a new one.
+- The "Keeping usage down" block of `docs/process.md` mentions the effort skills and `/devflow:doctor`; `/devflow:update` refreshes it in existing projects.
+- `update.mjs` and `doctor.mjs` share the tool-state code (`kit-tools.mjs`); `machine-setup.mjs` and `doctor.mjs` share the Claude Code calls (`claude-cli.mjs`).
+
 ## [0.6.1] - 2026-12-02
 
 Fixes from the review of 0.6.0.

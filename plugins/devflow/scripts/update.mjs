@@ -21,13 +21,9 @@
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname, resolve, extname } from 'node:path';
-import { KIT_VERSION, KIT_FILE, hashOf, kitTools, kitRecord } from './kit-tools.mjs';
-import { fileURLToPath } from 'node:url';
+import { KIT_VERSION, KIT_FILE, KIT_PROCESS, SESSIONS_RE, kitTools, kitRecord, readRecord, toolStates } from './kit-tools.mjs';
 import { checkProject, memoryFileOf } from '../template/core/tools/checks/context-budget.mjs';
 import { policyOf, RULE_RE } from './review-policy.mjs';
-
-const KIT_PROCESS = join(dirname(fileURLToPath(import.meta.url)), '..', 'template', 'core', 'docs', 'process.md');
-const SESSIONS_RE = /<!-- devflow:sessions -->[\s\S]*?<!-- \/devflow:sessions -->/;
 
 const argv = process.argv.slice(2);
 const valueOf = (name) => { const i = argv.indexOf(`--${name}`); return i === -1 ? undefined : argv[i + 1]; };
@@ -47,33 +43,16 @@ if (!existsSync(join(target, '.project', 'config.json'))) {
 }
 
 const recordFile = join(target, KIT_FILE);
-let record = { version: null, files: {} };
-if (existsSync(recordFile)) {
-  try { record = { version: null, files: {}, ...JSON.parse(readFileSync(recordFile, 'utf8')) }; } catch (e) {
-    console.error(`✕ ${KIT_FILE} is not valid JSON (${e.message}). Fix or delete it (then every file counts as unknown), and run again.`);
-    process.exit(1);
-  }
-}
+let record;
+try { record = readRecord(target); } catch (e) { console.error(`✕ ${e.message}`); process.exit(1); }
 
 const kit = kitTools();
 for (const p of include) if (!kit.has(p)) { console.error(`✕ --include ${p}: not a kit file. Kit files: ${[...kit.keys()].join(', ')}`); process.exit(1); }
 
-const rows = [];
-for (const [rel, src] of kit) {
-  const kitBuf = readFileSync(src);
-  const kitHash = hashOf(kitBuf);
-  const dest = join(target, rel);
-  let state;
-  if (!existsSync(dest)) state = 'add';
-  else {
-    const own = hashOf(readFileSync(dest));
-    if (own === kitHash) state = 'current';
-    else if (!record.files[rel]) state = 'unknown';
-    else state = record.files[rel] === own ? 'update' : 'changed';
-  }
-  const write = state === 'add' || state === 'update' || ((state === 'changed' || state === 'unknown') && (all || include.has(rel)));
-  rows.push({ rel, state, write, kitBuf, kitHash });
-}
+const rows = toolStates(target, record, kit).map((r) => ({
+  ...r,
+  write: r.state === 'add' || r.state === 'update' || ((r.state === 'changed' || r.state === 'unknown') && (all || include.has(r.rel))),
+}));
 
 const from = record.version ?? 'not recorded';
 console.log(`devflow tools: project ${from} → kit ${KIT_VERSION}${apply ? '' : ' (dry run)'}`);
@@ -111,10 +90,12 @@ function report() {
   if (rows.some((r) => r.level !== 'ok')) console.log('  → over budget: /devflow:slim moves the extra text out verbatim (with a backup).');
   let cfg = {};
   try { cfg = JSON.parse(readFileSync(join(target, '.project', 'config.json'), 'utf8')); } catch { cfg = {}; }
-  const rv = cfg.reviewer ?? {};
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const rv = isObj(cfg) && isObj(cfg.reviewer) ? cfg.reviewer : {};
   const claude = existsSync(join(target, 'CLAUDE.md')) ? readFileSync(join(target, 'CLAUDE.md'), 'utf8') : '';
   console.log(`Review: policy ${policyOf(rv)}${'policy' in rv || rv.tool === 'none' ? '' : ' (reviewer.policy not set: treated as required)'} · tool ${rv.tool ?? 'codex'}${rv.model ? ` · model ${rv.model}` : ''}`);
   if (!('policy' in rv) || !RULE_RE.test(claude)) console.log('  → /devflow:review-settings sets the policy and marks the CLAUDE.md review rule.');
+  if (claude && !/devflow:deep/.test(claude)) console.log('Effort rule: CLAUDE.md does not name devflow:deep / devflow:quick (the "Effort follows the task" line of the kit CLAUDE.md template).');
 }
 
 if (!apply) {

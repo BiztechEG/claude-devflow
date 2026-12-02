@@ -52,6 +52,8 @@ No module gives the light setup.
 | Hand a build to anyone | `/devflow:release 1.2.0` |
 | Bring the board and the other kit tools up to the installed devflow | `/devflow:update` (shows what changes, asks about files edited in the project) |
 | Switch the reply language | `/devflow:set-language en` (or `ar-eg`; add `--global` for new projects) |
+| Find what is wrong with the machine or the project | `/devflow:doctor` (each problem with the command that fixes it; changes nothing) |
+| See the commands and where the project stands | `/devflow:help` |
 
 Claude never commits, merges, tags or pushes until you say so.
 
@@ -85,9 +87,10 @@ The review defaults chosen when the plugin was enabled come first; change them w
 
 ## 7. Keeping usage down
 
-- One card, one session: `/devflow:handoff`, then `/clear` or a new session.
+- One card, one session: `/devflow:handoff`, then `/clear` or a new session. Claude reminds you when a card is finished or merged; it cannot clear the conversation itself.
+- Effort: `/devflow:machine-setup` can set medium as the default; Claude raises it for one turn before a hard task (`devflow:deep`) and lowers it before a small one (`devflow:quick`) by itself.
 - Routine work on Sonnet (`/model sonnet`); few sessions at once.
-- If Claude Code prints a `devflow:` line at session start, a context file is over budget (`/devflow:slim`) or the machine settings are missing (`/devflow:machine-setup`). Mute it with `"sessionCheck": false` in `~/.claude/devflow.json`.
+- If Claude Code prints a `devflow:` line at session start, a context file is over budget (`/devflow:slim`) or the machine settings are missing (`/devflow:machine-setup`), or the last session may have ended without `/devflow:handoff` (cards changed after `NEXT.md` was written; a checkout can look the same). Mute it with `"sessionCheck": false` in `~/.claude/devflow.json`.
 
 ## 8. After changing the kit
 

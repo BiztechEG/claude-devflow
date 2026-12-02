@@ -26,6 +26,7 @@ Arguments: `$ARGUMENTS`. Format: `docs/conventions.md` §5. Statuses and the def
 - Tests written as `docs/testing.md` §2 says (rules with the requirement ID, a failing test first for a bug); `node tools/checks/run-checks.mjs` passes; docs updated; every criterion checked, moved to another card as `- [x] Moved to <ID>: <criterion>`, or `- [x] Not needed (<reason>): <criterion>` (an open `- [ ]` counts as not done, even struck through).
 - Log `- <today> [done] <what was done>, <files>, test: <how>`. Keep it to two or three lines: details live in the commit and the PR. No commit hash: the line goes into that same commit (`docs/conventions.md` §5).
 - `status: review`, in the same commit as the work when the supervisor asks to commit. Then `/devflow:pr open <ID>` (pull request, or the branch ready for review when local only), `/devflow:review` on its diff, and `/devflow:summary`. The merge comes after the supervisor approves (`/devflow:pr merge <ID>`).
+- End the reply with the new-conversation notice: one card, one conversation. Once its pull request and review are done, the supervisor runs `/devflow:handoff`, then `/clear` (Claude cannot clear the conversation or open a new one).
 
 ## Approve a card
 

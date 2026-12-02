@@ -3,6 +3,7 @@ name: slim
 description: Shrink an oversized CLAUDE.md, NEXT.md or MEMORY.md index by moving text verbatim to docs and memory files, with a backup and a no-line-lost check.
 disable-model-invocation: true
 argument-hint: "[project folder]"
+effort: high
 ---
 
 # Slim the context files

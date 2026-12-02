@@ -2,10 +2,10 @@
 // plants each finding's case, builds the board and checks the result.
 //   node tests/board.test.mjs        exit 1 if any check fails
 import { execFileSync, spawnSync } from 'node:child_process';
-import { rmSync, writeFileSync, readFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'devflow');
 const SCR = join(tmpdir(), 'devflow-tests');
@@ -657,14 +657,162 @@ if (bashV.status === 0 && (process.platform !== 'win32' || /msys|cygwin/i.test(b
   ok(rr.status === 1 && /Review is off/.test(rr.stdout), 'run-review: policy off refuses to run');
 } else console.log('SKIP  run-review: no Git Bash on PATH');
 
+// ── kit 0.7.0: doctor, help, missed hand-off, default effort ──
+const DR = join(KIT, 'scripts/doctor.mjs');
+const HP = join(KIT, 'scripts/help.mjs');
+const home7 = (name, opts) => { const e = home6(name, opts); delete e.CLAUDE_CODE_EFFORT_LEVEL; return e; };
+const drHome = home7('home-dr', { settings: { env: GOOD_ENV } });
+const doctor = (d, env = drHome, ...a) => node6(DR, ['--target', d, '--no-tools', ...a], env);
+const drJson = (d, env) => { const r = doctor(d, env, '--json'); try { return { status: r.status, ...JSON.parse(r.stdout) }; } catch { return { status: r.status, bad: r.stdout + r.stderr }; } };
+const rowsOf = (j) => j.project?.rows ?? [];
+const dClean = drJson(cbClean);
+ok(dClean.status === 0 && dClean.counts?.fail === 0 && dClean.counts?.warn === 0 && rowsOf(dClean).some((r) => /kit tools current/.test(r.text)), `doctor: a clean project on a set-up machine has no FAIL or WARN (${JSON.stringify(dClean.counts ?? dClean.bad)})`);
+const dBig = drJson(cbBig);
+ok(dBig.status === 1 && rowsOf(dBig).some((r) => r.level === 'fail' && /CLAUDE\.md/.test(r.text) && r.fix === '/devflow:slim'), 'doctor: an oversized CLAUDE.md is a FAIL naming /devflow:slim, exit 1');
+const dTxt = doctor(cbBig);
+ok(/^devflow doctor · kit \d/.test(dTxt.stdout) && /FAIL .*CLAUDE\.md.*→ \/devflow:slim/.test(dTxt.stdout) && /Result: 1 FAIL/.test(dTxt.stdout), 'doctor: the text report shows the row, its fix and the result line');
+const dNone = drJson(join(SCR, 'home-dr'));
+ok(dNone.status === 0 && dNone.project === null && dNone.machine?.length > 0, 'doctor: a folder that is not a project checks only the machine');
+ok(node6(DR, ['--bogus'], drHome).status === 2, 'doctor: an unknown argument exits 2');
+const dBare = drJson(cbClean, home7('home-dr-bare'));
+ok(dBare.machine?.some((r) => r.level === 'warn' && r.fix === '/devflow:machine-setup'), 'doctor: missing machine settings name /devflow:machine-setup');
+const dEff = drJson(cbClean, home7('home-dr-eff', { settings: { env: { ...GOOD_ENV, CLAUDE_CODE_EFFORT_LEVEL: 'high' }, modelSettings: { 'm-a': { effortLevel: 'xhigh' } } } }));
+ok(dEff.machine?.some((r) => r.level === 'warn' && /CLAUDE_CODE_EFFORT_LEVEL=high/.test(r.text)) && dEff.machine?.some((r) => r.level === 'info' && /m-a xhigh/.test(r.text)), 'doctor: CLAUDE_CODE_EFFORT_LEVEL warns; the saved per-model levels are listed');
+const dOld = join(SCR, 'dr-old');
+sc2(dOld, 'T', ['--preset', 'none']);
+rmSync(join(dOld, 'tools/review/usage.mjs'));
+const dOldJ = drJson(dOld);
+ok(dOldJ.status === 0 && rowsOf(dOldJ).some((r) => r.level === 'warn' && /kit tools behind/.test(r.text) && r.fix === '/devflow:update'), 'doctor: a missing kit tool file is "kit tools behind" → /devflow:update');
+ok(/devflow:deep/.test(read(cbClean, 'CLAUDE.md')) && !rowsOf(dClean).some((r) => /effort rule/.test(r.text)), 'effort rule: a new project\'s CLAUDE.md names devflow:deep and devflow:quick');
+writeFileSync(join(dOld, 'CLAUDE.md'), read(dOld, 'CLAUDE.md').replace(/^- \*\*Effort follows the task:\*\*.*\n/m, ''));
+const upEff = node6(join(KIT, 'scripts/update.mjs'), ['--target', dOld], drHome);
+ok(rowsOf(drJson(dOld)).some((r) => r.level === 'info' && /no effort rule/.test(r.text)) && /Effort rule: CLAUDE\.md does not name devflow:deep/.test(upEff.stdout), 'effort rule: doctor and update point out a CLAUDE.md without it');
+writeFileSync(join(dOld, '.project/config.json'), '{ not json');
+ok(drJson(dOld).status === 1, 'doctor: an invalid .project/config.json is a FAIL');
+
+// KS8-02: valid JSON of the wrong shape is a FAIL row with a full report, not a crash.
+writeFileSync(join(dOld, '.project/config.json'), 'null');
+const dNull = drJson(dOld);
+ok(dNull.status === 1 && rowsOf(dNull).some((r) => r.level === 'fail' && /not a JSON object/.test(r.text)), `KS8-02 doctor: config.json "null" is a FAIL row (${dNull.bad ?? 'report'})`);
+const strRev = cfgOf(cbClean); strRev.reviewer = 'codex';
+writeFileSync(join(dOld, '.project/config.json'), JSON.stringify(strRev));
+const dStr = drJson(dOld);
+ok(dStr.status === 1 && rowsOf(dStr).some((r) => r.level === 'fail' && /"reviewer" is not an object/.test(r.text)), `KS8-02 doctor: a string reviewer is a FAIL row (${dStr.bad ?? 'report'})`);
+const updStr = node6(join(KIT, 'scripts/update.mjs'), ['--target', dOld], drHome);
+ok(updStr.status === 0 && /Review: policy required/.test(updStr.stdout), `KS8-02 update: a string reviewer does not crash the report (${updStr.stderr.trim().split('\n')[0] ?? ''})`);
+const hNull = home7('home-dr-null');
+writeFileSync(join(SCR, 'home-dr-null', '.claude', 'settings.json'), 'null');
+const dSetNull = drJson(cbClean, hNull);
+ok(dSetNull.status === 1 && dSetNull.machine?.some((r) => r.level === 'fail' && /settings\.json is not a JSON object/.test(r.text)), `KS8-02 doctor: settings.json "null" is a FAIL row (${dSetNull.bad ?? 'report'})`);
+const hEnvStr = home7('home-dr-envstr', { settings: { env: 'x' } });
+ok(drJson(cbClean, hEnvStr).machine?.some((r) => r.level === 'fail' && /"env" is not an object/.test(r.text)), 'KS8-02 doctor: settings env that is not an object is a FAIL row');
+
+// KS8-09: --target needs a value.
+ok(node6(DR, ['--target'], drHome).status === 2 && node6(DR, ['--target', '--json'], drHome).status === 2, 'KS8-09 doctor: --target without a folder (or followed by an option) exits 2');
+
+// Missed hand-off: cards newer than NEXT.md by more than 10 minutes.
+const { utimesSync } = await import('node:fs');
+const { handoffDue } = await import(pathToFileURL(join(KIT, 'scripts/session-check.mjs')).href);
+const ho = join(SCR, 'ho-proj');
+sc2(ho, 'T', ['--preset', 'none']);
+ok(handoffDue(ho) === null && handoffDue(join(SCR, 'home-dr')) === null, 'handoff: a fresh project, or a folder that is not a project, is not due');
+const hourAgo = new Date(Date.now() - 3600e3);
+utimesSync(join(ho, 'NEXT.md'), hourAgo, hourAgo);
+ok(/cards changed after NEXT\.md/.test(handoffDue(ho) ?? ''), 'handoff: NEXT.md older than a card by an hour is due');
+let hoMsg = ''; try { hoMsg = JSON.parse(hook(ho, goodHome).stdout).systemMessage; } catch { /* stays empty */ }
+ok(/cards changed after NEXT\.md.*if the last session ended without a hand-off.*→ \/devflow:handoff/.test(hoMsg) && !/slim|machine-setup/.test(hoMsg), `hook: a missed hand-off gives one line naming /devflow:handoff (${hoMsg || 'nothing'})`);
+ok(rowsOf(drJson(ho)).some((r) => r.level === 'warn' && /cards changed/.test(r.text) && /\/devflow:handoff, then \/clear/.test(r.fix)), 'doctor: a missed hand-off warns with /devflow:handoff, then /clear');
+const tenAgo = new Date(Date.now() - 5 * 60e3);
+utimesSync(join(ho, 'NEXT.md'), tenAgo, tenAgo);
+ok(handoffDue(ho) === null, 'handoff: a card edited within 10 minutes of NEXT.md is not due');
+// KS8-03/04/05: files the board ignores, future times and a cards path that is a file do not count or crash.
+const hoCards = join(ho, 'docs/board/cards');
+utimesSync(join(ho, 'NEXT.md'), hourAgo, hourAgo);
+for (const n of readdirSync(hoCards)) utimesSync(join(hoCards, n), hourAgo, hourAgo);
+writeFileSync(join(hoCards, '_notes.md'), 'notes\n');
+ok(handoffDue(ho) === null, 'KS8-04 handoff: a _notes.md in the cards folder (ignored by the board) is not a card');
+rmSync(join(hoCards, '_notes.md'));
+const card0 = readdirSync(hoCards).find((n) => n.endsWith('.md') && !n.startsWith('_'));
+const dayAhead = new Date(Date.now() + 24 * 3600e3);
+utimesSync(join(hoCards, card0), dayAhead, dayAhead);
+ok(handoffDue(ho) === null, 'KS8-03 handoff: a card dated in the future (clock skew) is ignored');
+utimesSync(join(hoCards, card0), new Date(), new Date());
+ok(/maybe|if the last session/.test(handoffDue(ho) ?? ''), 'KS8-03 handoff: the message is a hint ("if the last session ended without a hand-off")');
+const hoFile = join(SCR, 'ho-file');
+sc2(hoFile, 'T', ['--preset', 'none']);
+rmSync(join(hoFile, 'docs/board/cards'), { recursive: true, force: true });
+writeFileSync(join(hoFile, 'docs/board/cards'), 'not a folder\n');
+const dHoFile = drJson(hoFile);
+ok(dHoFile.project?.rows?.length > 0 && !dHoFile.bad, `KS8-05 doctor: docs/board/cards as a file does not crash the report (${dHoFile.bad ?? 'report'})`);
+rmSync(join(ho, 'NEXT.md'));
+ok(handoffDue(ho) === 'NEXT.md is missing', 'handoff: a project without NEXT.md is due');
+
+// help: the commands in the project's language, the project state, outside a project.
+const hpEn = node6(HP, ['--target', cbClean], home7('home-hp'));
+ok(hpEn.status === 0 && /^devflow \d+\.\d+\.\d+: commands/.test(hpEn.stdout) && /Where this project stands:/.test(hpEn.stdout) && /card new\|start\|done/.test(hpEn.stdout) && /doctor/.test(hpEn.stdout) && /\/clear/.test(hpEn.stdout) && /Review: required/.test(hpEn.stdout), 'help: English list with the project state and the review policy');
+const hpAr = join(SCR, 'hp-ar');
+sc2(hpAr, 'T', ['--preset', 'none']);
+const arCfg = cfgOf(hpAr); arCfg.replyLanguage = 'ar-eg'; writeFileSync(join(hpAr, '.project/config.json'), JSON.stringify(arCfg, null, 2));
+const hpA = node6(HP, ['--target', hpAr, '--no-board'], home7('home-hp'));
+ok(hpA.status === 0 && /الشغل اليومي/.test(hpA.stdout) && /المشروع واقف فين/.test(hpA.stdout) && !/Every day/.test(hpA.stdout), 'help: replyLanguage ar-eg gives the Egyptian Arabic list');
+ok(/Every day/.test(node6(HP, ['--target', hpAr, '--lang', 'en', '--no-board'], home7('home-hp')).stdout), 'help: --lang en overrides the project language');
+// KS8-10: with the board on, --lang en over an ar-eg project says the board lines stay in ar-eg; no note without --lang.
+const hpBoard = node6(HP, ['--target', hpAr, '--lang', 'en'], home7('home-hp')).stdout;
+const hpBoardAr = node6(HP, ['--target', hpAr], home7('home-hp')).stdout;
+ok(/Every day/.test(hpBoard) && /board lines below are in the project's reply language, ar-eg/.test(hpBoard) && !/بلغة المشروع/.test(hpBoardAr), 'KS8-10 help: --lang over another project language notes that the board lines stay in it');
+
+// KS8-01/06: Git rows. doctor with tools on, a fake claude, and Git on PATH.
+const gitPath = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0].trim();
+if (gitPath) {
+  const gEnv = fakeBin('claude-dr', '2.1.300');
+  gEnv.PATH = `${gEnv.PATH}${process.platform === 'win32' ? ';' : ':'}${dirname(gitPath)}`;
+  Object.assign(gEnv, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(SCR, 'empty.gitconfig') });
+  writeFileSync(join(SCR, 'empty.gitconfig'), '');
+  const drg = join(SCR, 'dr-git');
+  sc2(drg, 'T', ['--preset', 'none']);
+  const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: drg, encoding: 'utf8', env: gEnv });
+  g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'init');
+  utimesSync(join(drg, 'README.md'), hourAgo, hourAgo); // same content, new stat: a plain git status would rewrite the index
+  const idx = join(drg, '.git', 'index');
+  const idxBefore = statSync(idx).mtimeMs;
+  const drgRun = (env) => { const r = node6(DR, ['--target', drg, '--json'], env); try { return JSON.parse(r.stdout).project.rows; } catch { return []; } };
+  const gRows = drgRun(gEnv);
+  ok(gRows.some((r) => r.level === 'ok' && r.text === 'git: clean') && statSync(idx).mtimeMs === idxBefore, 'KS8-01 doctor: git status reports clean and leaves .git/index untouched');
+  const badGit = drgRun({ ...gEnv, GIT_CONFIG_GLOBAL: badCfg });
+  ok(badGit.some((r) => r.level === 'warn' && /git could not read the folder/.test(r.text)) && !badGit.some((r) => r.fix === 'git init'), 'KS8-06 doctor: a Git error other than "not a repository" is reported, without git init');
+  const plain = join(SCR, 'dr-nogit');
+  sc2(plain, 'T', ['--preset', 'none']);
+  const nRows = (() => { const r = node6(DR, ['--target', plain, '--json'], gEnv); try { return JSON.parse(r.stdout).project.rows; } catch { return []; } })();
+  ok(nRows.some((r) => r.text === 'not a Git repository' && r.fix === 'git init'), 'KS8-06 doctor: a folder outside Git still says git init');
+} else console.log('SKIP  doctor Git rows: no git on PATH');
+const hpOut = node6(HP, ['--target', join(SCR, 'home-hp')], home7('home-hp', { devflow: { defaultReplyLanguage: 'ar-eg' } }));
+ok(/\/devflow:kickoff/.test(hpOut.stdout) && /الشغل اليومي/.test(hpOut.stdout), 'help: outside a project, the default language and a pointer to /devflow:kickoff');
+
+// machine-setup --effort: the top-level level and the per-model levels already saved; max refused.
+const efBin = fakeBin('claude-eff', '2.1.300');
+writeFileSync(join(SCR, 'home-claude-eff', '.claude', 'settings.json'), JSON.stringify({ modelSettings: { 'm-a': { effortLevel: 'xhigh', keep: 1 }, 'm-b': { other: 2 } } }));
+const efA = spawnSync(process.execPath, [MS, 'apply', '--effort', 'medium'], { encoding: 'utf8', env: efBin });
+const efS = setOf('claude-eff');
+ok(efA.status === 0 && efS.effortLevel === 'medium' && efS.modelSettings['m-a'].effortLevel === 'medium' && efS.modelSettings['m-a'].keep === 1 && !('effortLevel' in efS.modelSettings['m-b']) && efS.modelSettings['m-b'].other === 2, `machine-setup: --effort medium sets the top-level and the saved per-model levels, keeping other keys (${JSON.stringify(efS)})`);
+const efMax = spawnSync(process.execPath, [MS, 'apply', '--effort', 'max'], { encoding: 'utf8', env: efBin });
+ok(efMax.status === 1 && /max cannot be saved/.test(efMax.stderr), 'machine-setup: --effort max is refused');
+let efStat = null; try { efStat = JSON.parse(spawnSync(process.execPath, [MS, 'status', '--json'], { encoding: 'utf8', env: efBin }).stdout).effort; } catch { /* stays null */ }
+ok(efStat?.top === 'medium' && efStat?.models?.['m-a'] === 'medium', `machine-setup: status --json reports the saved effort (${JSON.stringify(efStat)})`);
+
 // Keep devflow itself cheap: short skill descriptions; setup skills are not loaded into context.
 const { readdirSync: rd6 } = await import('node:fs');
 const skills = rd6(join(KIT, 'skills')).map((n) => ({ n, t: readFileSync(join(KIT, 'skills', n, 'SKILL.md'), 'utf8') }));
 const descOf = (t) => (t.match(/^description:\s*(.+)$/m)?.[1] ?? '').replace(/^["']|["']$/g, '');
 const longDesc = skills.filter((s) => descOf(s.t).length > 200 || !descOf(s.t));
 ok(!longDesc.length, `skills: every description is under 200 characters${longDesc.length ? ` (${longDesc.map((s) => s.n).join(', ')})` : ''}`);
-const manual = ['kickoff', 'update', 'slim', 'machine-setup', 'set-language', 'release'];
-ok(manual.every((n) => /^disable-model-invocation:\s*true$/m.test(skills.find((s) => s.n === n)?.t ?? '')), 'skills: kickoff, update, slim, machine-setup, set-language and release are user-only');
+const manual = ['kickoff', 'update', 'slim', 'machine-setup', 'set-language', 'release', 'doctor', 'help'];
+ok(manual.every((n) => /^disable-model-invocation:\s*true$/m.test(skills.find((s) => s.n === n)?.t ?? '')), 'skills: kickoff, update, slim, machine-setup, set-language, release, doctor and help are user-only');
+const effortOfSkill = (n) => skills.find((s) => s.n === n)?.t.match(/^effort:\s*(\S+)$/m)?.[1] ?? null;
+const wantEffort = { deep: 'xhigh', quick: 'low', kickoff: 'high', review: 'high', slim: 'high', summary: 'low', 'review-settings': null, 'set-language': 'low', doctor: 'low', help: 'low', card: null, request: null, question: null, decision: null };
+const effBad = Object.entries(wantEffort).filter(([n, v]) => effortOfSkill(n) !== v);
+ok(!effBad.length, `skills: effort per skill; none on the skills Claude runs mid-work${effBad.length ? ` (${effBad.map(([n]) => `${n}=${effortOfSkill(n)}`).join(', ')})` : ''}`);
+ok(['deep', 'quick'].every((n) => !/^disable-model-invocation:/m.test(skills.find((s) => s.n === n)?.t ?? 'x')) && /^effort:\s*high$/m.test(readFileSync(join(KIT, 'agents/reviewer.md'), 'utf8')), 'skills: deep and quick are model-invocable; the reviewer agent runs at high effort');
+ok(['card', 'summary', 'pr'].every((n) => /\/devflow:handoff`, then `\/clear/.test(skills.find((s) => s.n === n)?.t ?? '')), 'skills: card, summary and pr end with the handoff-then-/clear notice');
 ok(/^model:\s*sonnet$/m.test(readFileSync(join(KIT, 'agents/reviewer.md'), 'utf8')), 'agents: the reviewer runs on Sonnet');
 
 }

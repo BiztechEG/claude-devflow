@@ -9,6 +9,7 @@
 - **No work outside the board.** A new request is recorded in `docs/requirements.md` with an ID first, then gets its card (`/devflow:request`). Work found while doing a card becomes its own card (`/devflow:card`), not a hidden extra.
 - **Decisions are recorded the moment they are made** as an ADR in `docs/adr/` (`/devflow:decision`). Never rewrite an accepted ADR: supersede it with a new one.
 {{REVIEW_RULE}}
+- **Effort follows the task:** invoke `devflow:deep` first for a hard task (design, a hidden bug, security, migration, a large refactor) and `devflow:quick` first for a small one (a wording edit, a rename, a short question).
 - **This file stays small** (under 200 lines / 15 KB): it is sent with every request. Never write state, progress or history here: state goes to `NEXT.md`, finished items to `docs/history/`, long command lists to `docs/testing.md` or a runbook, detail to the files under "Where things are". No `@imports` (they load the same way). `node tools/checks/run-checks.mjs --context` measures it; `/devflow:slim` shrinks it.
 
 ## Roles

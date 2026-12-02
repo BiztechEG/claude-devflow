@@ -11,7 +11,8 @@ A Claude Code plugin that starts any new project with the same way of working, t
 - independent read-only review batches (Codex by default; opencode or review agents, each with a model of your choice) with a triage log; review can be required, optional or off per project;
 - `NEXT.md` for session hand-off, `CHANGELOG.md` and tags for releases;
 - optional modules for an outside client, regulated systems (GAMP 5 validation), data migration, design-first sign-off and offline installs;
-- usage kept down: a small `CLAUDE.md` with a budget check, a SessionStart warning when a project's context files grow, `/devflow:slim` to shrink them without losing a line, and `/devflow:machine-setup` for the machine settings;
+- usage kept down: a small `CLAUDE.md` with a budget check, a SessionStart warning when a project's context files grow, `/devflow:slim` to shrink them without losing a line, `/devflow:machine-setup` for the machine settings, and the effort set per task (high for hard work, low for small edits);
+- `/devflow:doctor` to find what is wrong and the command that fixes it, `/devflow:help` for the commands and where the project stands;
 - stack presets: `dotnet` (.NET, Blazor or Web API), `laravel` (PHP, Laravel, MySQL), `nextjs` (Next.js, React, Tailwind) and `python` (FastAPI, PostgreSQL); more can be added.
 
 ## Needs
@@ -81,6 +82,9 @@ Open Claude Code in an empty folder and run `/devflow:kickoff`. Then, day to day
 | `/devflow:slim` | Shrinks an oversized `CLAUDE.md`, `NEXT.md` or `MEMORY.md` index: moves text verbatim, with a backup and a no-line-lost check (any project) |
 | `/devflow:machine-setup` | Machine settings that keep usage down (env, plugins per project); shows current → wanted and asks first |
 | `/devflow:set-language` | Switches the reply language (`ar-eg` or `en`) |
+| `/devflow:doctor` | Checks the machine and the project (settings, kit version, context budget, missed hand-off, board, reviewer, Git) and names the command that fixes each problem; changes nothing |
+| `/devflow:help` | The commands in the project's language, the usual order, and where the project stands |
+| `devflow:deep`, `devflow:quick` | Not typed: Claude invokes them by itself to set the effort for one turn, `xhigh` before a hard task, `low` before a small one |
 
 Without Claude, the scaffold also runs by hand:
 
@@ -105,6 +109,8 @@ Every request carries `CLAUDE.md` (with its imports) and the conversation so far
 - `CLAUDE.md` holds rules, not state: under 200 lines / 15 KB, no `@imports`; state is in `NEXT.md` (under ~150 lines), finished items in `docs/history/`. `node tools/checks/run-checks.mjs --context` measures them and runs first in every check.
 - The plugin's SessionStart hook prints one line when `CLAUDE.md` or this project's `MEMORY.md` is over budget, or the machine settings are missing; otherwise it says nothing, and it never changes a file.
 - `/devflow:slim` shrinks them; `/devflow:machine-setup` applies the machine settings; `docs/process.md` §8 has the session habits (one card per session, `/clear` after hand-off, Sonnet for routine work).
+- **Effort per task.** `/devflow:machine-setup --effort medium` makes medium the everyday default. Claude then raises it to `xhigh` for one turn before a hard task (`devflow:deep`: design, a hidden bug, security, migrations, a large refactor) and lowers it to `low` before a small one (`devflow:quick`); `/devflow:review`, `/devflow:kickoff` and `/devflow:slim` run at `high`, `/devflow:summary`, `/devflow:doctor` and `/devflow:help` at `low`. A new project's `CLAUDE.md` has a one-line rule that makes Claude reach for both skills; `/devflow:update` offers it to older projects. `CLAUDE_CODE_EFFORT_LEVEL` beats all of these: `/devflow:doctor` warns when it is set.
+- **One card, one conversation.** When a card is finished or merged, Claude ends with "`/devflow:handoff`, then `/clear`", and the SessionStart line points it out when cards changed after `NEXT.md` was last written (a hint: a checkout can look the same). Claude cannot clear the conversation or open a new one: you type `/clear`.
 
 ## Language
 
@@ -125,6 +131,8 @@ plugins/devflow/
 ├─ scripts/review-settings.mjs           review policy, tool and model (review-policy.mjs: the CLAUDE.md rule)
 ├─ scripts/slim.mjs                      measure, back up and verify for /devflow:slim
 ├─ scripts/machine-setup.mjs             status and apply for /devflow:machine-setup (user-settings.mjs: merge with backup)
+├─ scripts/doctor.mjs                    the checks of /devflow:doctor (reads only)
+├─ scripts/help.mjs                      the command list and project state of /devflow:help
 └─ template/
    ├─ core/                              files every project gets
    ├─ lang/en.md, lang/ar-eg.md          the Communication block of CLAUDE.md
@@ -132,7 +140,7 @@ plugins/devflow/
    └─ presets/<name>/preset.json+files/  stack presets
 ```
 
-Tests: `node tests/board.test.mjs` scaffolds projects in the temp folder and checks the board, the scaffold, the checks runner, the context budget, the SessionStart check, slim, machine setup and the review settings (exit 1 on a failure). Changes: [CHANGELOG.md](CHANGELOG.md).
+Tests: `node tests/board.test.mjs` scaffolds projects in the temp folder and checks the board, the scaffold, the checks runner, the context budget, the SessionStart check, slim, machine setup, the review settings, doctor and help (exit 1 on a failure). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 File formats: [template/core/docs/conventions.md](plugins/devflow/template/core/docs/conventions.md).
 

@@ -3,6 +3,7 @@ name: reviewer
 description: Read-only reviewer for a devflow review batch, used by /devflow:review when reviewer.tool is "agents"; brief = the prompt from tools/review/prompt.mjs. Sonnet unless a model is passed.
 tools: Read, Grep, Glob
 model: sonnet
+effort: high
 ---
 
 You are an independent reviewer. You only read: you cannot and must not change any file.

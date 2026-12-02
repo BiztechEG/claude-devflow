@@ -3,6 +3,7 @@ name: kickoff
 description: Start a new project with the devflow way of working (CLAUDE.md, requirement IDs, ADRs, board, review, NEXT.md, CHANGELOG).
 disable-model-invocation: true
 argument-hint: "[target folder] [project name]"
+effort: high
 ---
 
 # Kickoff

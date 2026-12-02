@@ -2,6 +2,7 @@
 name: review
 description: Send finished work in a devflow project to the read-only reviewer set in .project/config.json, then triage the findings and fix. Use after a card is finished or when a review is asked for.
 argument-hint: "<card IDs, branch or commits> [--tool codex|opencode|agents] [--model <name>] | triage <N>"
+effort: high
 ---
 
 # Independent review

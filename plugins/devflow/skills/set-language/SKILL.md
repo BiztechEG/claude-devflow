@@ -3,6 +3,7 @@ name: set-language
 description: Switch the reply language (Egyptian Arabic or English) of a devflow project, or the default for new projects. Files and code stay in English.
 disable-model-invocation: true
 argument-hint: "ar-eg | en [--global]"
+effort: low
 ---
 
 # Reply language
