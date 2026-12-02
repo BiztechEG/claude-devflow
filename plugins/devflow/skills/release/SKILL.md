@@ -1,6 +1,7 @@
 ---
 name: release
-description: Prepare a release - choose the SemVer version, move CHANGELOG.md Unreleased entries into a dated version section with card IDs, and (after the supervisor approves) commit and tag it. Use when the user wants to cut a release, a release candidate, or hand a build to anyone, in a project made with the devflow kit.
+description: Cut a release of a devflow project: SemVer version, CHANGELOG section from Unreleased with card IDs, then commit and tag after approval.
+disable-model-invocation: true
 argument-hint: "[version, e.g. 1.2.0 or 1.3.0-rc.1]"
 ---
 

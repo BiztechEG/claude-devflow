@@ -1,12 +1,12 @@
 ---
 name: pr
-description: Open, check or merge the pull request of a finished card in a project made with the devflow kit - runs the checks from .project/config.json, writes the description from the PR template and the card, opens it on the host (or prepares the branch for review when local only), and merges it the agreed way after the supervisor approves. Use when a card is finished and its work should go to main, or when the user asks to open, check or merge a PR.
+description: Open, check or merge the pull request of a finished card in a devflow project - checks, description from the template, open on the host, merge after approval.
 argument-hint: "open <card IDs> | status [<card IDs>] | merge <card IDs or PR number>"
 ---
 
 # Pull requests
 
-Arguments: `$ARGUMENTS`. Policy: `.project/config.json` → `delivery` (`host`, `merge`, `checks`, `coverage`; `docs/conventions.md` §2). What must be tested and checked: `docs/testing.md`. Definition of done: `docs/process.md` §5. Description format: `.github/pull_request_template.md`.
+Arguments: `$ARGUMENTS`. Policy: `.project/config.json` → `delivery` (`host`, `merge`, `checks`, `coverage`; `docs/conventions.md` §2) and `reviewer.policy` (`required` when missing; `off` when `reviewer.tool` is `none`). What must be tested and checked: `docs/testing.md`. Definition of done: `docs/process.md` §5. Description format: `.github/pull_request_template.md`.
 
 `delivery.host`: `github` (`gh`), `gitea` (`tea`), `azure` (`az repos`), `local` (no remote: the "pull request" is the branch and its description, reviewed on `git diff main...<branch>`), or `null` (not chosen yet, card ENV-02: work as `local` and say so). If the host's CLI is missing or not signed in, push and give the supervisor the compare link instead; never install a CLI or sign in for them.
 
@@ -22,7 +22,7 @@ Arguments: `$ARGUMENTS`. Policy: `.project/config.json` → `delivery` (`host`, 
    - `gitea`: push, then `tea pr create --base main --head <branch> --title "<title>" --description "$(cat tools/review/logs/pr-<branch>.md)"`, or the compare link.
    - `azure`: push, then `az repos pr create --source-branch <branch> --target-branch main --title "<title>" --description "@tools/review/logs/pr-<branch>.md"`. Azure reads its template from `.azuredevops/pull_request_template.md`; copy it there once if it is missing.
    - `local` or `null`: no push. Show the description in the summary.
-7. **Next:** `/devflow:review <IDs>` on this branch, unless a batch already covers these commits. Then the summary (`/devflow:summary`): the PR link or branch, the checks result, what waits on the supervisor.
+7. **Next:** by `reviewer.policy`: `required` → `/devflow:review <IDs>` on this branch, unless a batch already covers these commits; `optional` → offer it (the review skill asks); `off` → no review. Then the summary (`/devflow:summary`): the PR link or branch, the checks result, what waits on the supervisor.
 
 ## status
 
@@ -32,7 +32,7 @@ For each open card branch (or the IDs given): commits ahead of and behind `main`
 
 Never without the supervisor's approval in this conversation or an `[approved]` line on every card in it. Then:
 
-1. **Review finished:** the batch covering this branch has a triage section in `docs/reviews/triage.md` with every finding decided; no finding left as `supervisor decision` or as an unanswered `client question`, and every accepted fix is in the branch. Changes made after the batch were reviewed again, or the supervisor said they need no review.
+1. **Review finished** (by `reviewer.policy`; `off`: skip this step and say "review off" in the summary; `optional`: a card log line `[note] review skipped` also passes it): the batch covering this branch has a triage section in `docs/reviews/triage.md` with every finding decided; no finding left as `supervisor decision` or as an unanswered `client question`, and every accepted fix is in the branch. Changes made after the batch were reviewed again, or the supervisor said they need no review.
 2. **Approval on the card, before the merge:** if the approval was given in this conversation and a card has no `[approved]` line yet, record it on the branch as `/devflow:card` does (`- <today> [approved] <by whom, what>`, status `done`); with the `client` module a requirement card goes to `uat` instead (`- <today> [uat] <what the client will test once merged>`) and becomes `done` after the client accepts it. Commit it on the branch as `<IDs>: approved by the supervisor`: the supervisor's request to merge covers this commit, which holds only card files (say so in the summary). The merge then carries it, and nothing is written on `main` afterwards.
 3. **Clean tree:** `git status --short` is empty (nothing staged, nothing modified). Otherwise stop and ask: a merge would carry or mix those changes.
 4. **Up to date with `main`:** if `git merge-base --is-ancestor main <branch>` fails, bring `main` into the branch (`git merge main`; with `delivery.merge: rebase`, `git rebase main`). Conflicts: resolve them, then tell the supervisor what was resolved.
@@ -44,4 +44,4 @@ Never without the supervisor's approval in this conversation or an `[approved]` 
    - Delete the branch only when the supervisor agrees. A squashed branch needs `git branch -D`, which Git cannot check: first confirm `git diff main <branch>` is empty (it is, since every card edit went into the branch), and say so.
 7. **After:** no card edit on `main` (the merge is found by the card ID in its commit message). Build the board. Summary: what reached `main` and its commit (`git log -1 --format=%h`), the checks result, the next card.
 
-Never merge with failing checks, an unfinished triage or a card the supervisor has not approved, even when asked to hurry: say what is missing instead.
+Never merge with failing checks, an unfinished triage (policy `required`, or `optional` without a `review skipped` note) or a card the supervisor has not approved, even when asked to hurry: say what is missing instead.

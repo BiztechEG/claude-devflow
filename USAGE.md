@@ -9,7 +9,7 @@ claude plugin marketplace add BiztechEG/claude-devflow
 claude plugin install devflow@biztech
 ```
 
-Then restart Claude Code. What the machine needs (Git, Node 18+, Codex or the `agents` reviewer): [README.md](README.md#needs). Always type the full command name (`/devflow:review`, not `/review`).
+Claude Code asks for the plugin's three options (review policy, reviewer, model): the defaults for new projects. Then restart Claude Code and run `/devflow:machine-setup` once (it shows the settings it would change and asks first). Turn on auto-update for the `biztech` marketplace in `/plugin` → Marketplaces. What the machine needs (Git, Node 18+, Codex or the `agents` reviewer): [README.md](README.md#needs). Always type the full command name (`/devflow:review`, not `/review`).
 
 Coming from `project-starter` (the old name), or without access to GitHub: [README.md](README.md#install-once-per-machine).
 
@@ -17,7 +17,7 @@ Coming from `project-starter` (the old name), or without access to GitHub: [READ
 
 1. Open Claude Code in an empty folder.
 2. Run `/devflow:kickoff`, and tell it in the same message what the project is and any requirements you already know.
-3. Answer its questions: name, preset (`dotnet`, `laravel`, `nextjs`, `python` or `none`) and modules; then how work is delivered: where pull requests live (or not decided yet), the merge style, and a coverage minimum if you want one.
+3. Answer its questions: name, preset (`dotnet`, `laravel`, `nextjs`, `python` or `none`) and modules; then the review (required, optional or off; the reviewer; its model); then how work is delivered: where pull requests live (or not decided yet), the merge style, and a coverage minimum if you want one.
 4. Read what it reports, then read the project's `CLAUDE.md` and `docs/process.md`. Card PM-01 waits for your approval of them.
 5. Choose where the repository lives (card ENV-02). With preset `none`, also choose the stack (card ARC-02).
 
@@ -46,7 +46,9 @@ No module gives the light setup.
 | Record a decision | `/devflow:decision <the decision or the question>` |
 | Ask the client something | `/devflow:question ask <question> [cards]`, then `answer Q-01 <answer>` |
 | Get finished work reviewed | `/devflow:review ENV-01`, then read the triage |
-| Stop for the day | `/devflow:handoff` |
+| Stop for the day, or finish a card | `/devflow:handoff`, then `/clear` or a new session |
+| Turn review on or off, or change the reviewer or its model | `/devflow:review-settings off` (or `on`, `optional`, `tool agents`, `model sonnet`) |
+| See whether the context files grew too big | `node tools/checks/run-checks.mjs --context`; shrink them with `/devflow:slim` |
 | Hand a build to anyone | `/devflow:release 1.2.0` |
 | Bring the board and the other kit tools up to the installed devflow | `/devflow:update` (shows what changes, asks about files edited in the project) |
 | Switch the reply language | `/devflow:set-language en` (or `ar-eg`; add `--global` for new projects) |
@@ -67,6 +69,8 @@ What must be tested and which checks must pass before a pull request and a merge
 - **agents**: a read-only reviewer agent inside Claude; no other tool needed.
 - **opencode**: costs API money; Claude asks before each batch.
 
+With policy `required` a card merges only after its triage; with `optional` Claude offers the review and a skip is noted on the card; with `off` there is none. One run with another reviewer or model: `/devflow:review ENV-01 --tool agents --model opus`.
+
 The reviewer only reads. Its report is kept as written in `docs/reviews/batch-N.md`; Claude checks each finding and logs the verdict in `docs/reviews/triage.md`. Decisions it cannot take come to you.
 
 ## 6. Defaults for new projects
@@ -77,6 +81,14 @@ The reviewer only reads. Its report is kept as written in `docs/reviews/batch-N.
 { "defaultReplyLanguage": "ar-eg", "defaultPreset": "dotnet", "defaultReviewer": "codex", "defaultModules": [], "defaultHost": "github", "defaultMerge": "squash", "defaultCoverage": 80 }
 ```
 
-## 7. After changing the kit
+The review defaults chosen when the plugin was enabled come first; change them with `/config` or `/devflow:review-settings --global`.
+
+## 7. Keeping usage down
+
+- One card, one session: `/devflow:handoff`, then `/clear` or a new session.
+- Routine work on Sonnet (`/model sonnet`); few sessions at once.
+- If Claude Code prints a `devflow:` line at session start, a context file is over budget (`/devflow:slim`) or the machine settings are missing (`/devflow:machine-setup`). Mute it with `"sessionCheck": false` in `~/.claude/devflow.json`.
+
+## 8. After changing the kit
 
 Claude Code runs a cached copy of the plugin. After editing this repo, bump `version` in `plugins/devflow/.claude-plugin/plugin.json`, run `claude plugin marketplace update biztech` and `claude plugin update devflow@biztech`, then restart Claude Code.

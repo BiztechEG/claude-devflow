@@ -1,6 +1,6 @@
 ---
 name: summary
-description: Write the end-of-task summary for the supervisor in the project's reply language - what changed, where, how to test it, what waits on them. Use at the end of every task or card in a project made with the devflow kit.
+description: End-of-task summary for the supervisor of a devflow project, in its reply language: what changed, where, how to test, what waits on them. Use after every task or card.
 ---
 
 # End-of-task summary
@@ -16,4 +16,4 @@ Write for someone who can read code but did not write it. Keep it short; no repe
 5. **Waiting on you:** decisions, approvals (cards in `review`), whether to commit, pull requests ready to merge.
 6. **Next:** the next card.
 
-Never claim a check you did not run. If a step was skipped, say so.
+Never claim a check you did not run. If a step was skipped, say so. The summary goes to the supervisor, not into `CLAUDE.md` or `NEXT.md` (`/devflow:handoff` writes `NEXT.md`).

@@ -1,6 +1,7 @@
 ---
 name: kickoff
-description: Start a new project with the devflow way of working (CLAUDE.md, requirements with stable IDs, ADRs, board, review scripts, NEXT.md, CHANGELOG). Use when the user wants to start, set up or bootstrap a new project or repo, or apply the kit to an empty folder.
+description: Start a new project with the devflow way of working (CLAUDE.md, requirement IDs, ADRs, board, review, NEXT.md, CHANGELOG).
+disable-model-invocation: true
 argument-hint: "[target folder] [project name]"
 ---
 
@@ -18,8 +19,12 @@ The kit's scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/` (the plugin folder, tw
    - project name and a one-paragraph summary (often already in the conversation: then do not ask);
    - preset: a folder of `${CLAUDE_PLUGIN_ROOT}/template/presets/` (`dotnet`: .NET with Blazor or a Web API; `laravel`: PHP and Laravel; `nextjs`: Next.js and React; `python`: FastAPI) or `none` (default from the file; infer it when the conversation names the stack). AskUserQuestion takes at most 4 options: offer the 3 presets that fit best and `none`; the user can type another in "Other";
    - modules (multiSelect): `client` (outside client answers questions and accepts the work), `regulated` (ISO/GxP audit: validation evidence, risk per requirement), `migration` (data from an old system), `design-first` (client signs off screens before the build), `offline-deploy` (installed on a network without internet). No module = the light setup;
-   - reviewer only if the user hinted at something other than the default (`codex` unless the file says otherwise; also `opencode`, `agents`, `none`).
-4. **How work is delivered:** a second AskUserQuestion call (same language, recommended option first), skipping what the conversation or the defaults file already settled:
+4. **Independent review:** always a separate AskUserQuestion call (reply language, three questions). First run `node "${CLAUDE_PLUGIN_ROOT}/scripts/scaffold.mjs" --show-defaults`: its `review` values (the options chosen when the plugin was enabled, else `~/.claude/devflow.json`, else built in) are the options marked "(Recommended)" and listed first. If `ignored` lists a value, say it is not a valid choice.
+   - policy: `required` (the merge waits for the review and its triage), `optional` (offered for every card; may be skipped), `off` (no review);
+   - reviewer (skip it when the policy is `off`): `codex` (read-only Codex CLI; spends Codex limits), `opencode` (spends API money), `agents` (a read-only agent inside Claude; spends Claude usage);
+   - model (skip it when off): "the tool's default" or the default from `--show-defaults`; the user can type another in "Other" (codex: a model name for `codex -m`; opencode: `provider/model`; agents: `sonnet`, `opus` or `haiku`).
+   They change later with `/devflow:review-settings`.
+5. **How work is delivered:** a third AskUserQuestion call (same language, recommended option first), skipping what the conversation or the defaults file already settled:
    - where the repository and its pull requests live: "not decided yet" (recommended unless the user said: card ENV-02 stays a decision), `github`, `gitea` (also Forgejo), `azure`, `local` (no remote);
    - merge style: `squash` (recommended: one commit per card on `main`), `merge` (keep the branch history), `rebase` (each commit must stand alone);
    - coverage minimum: none (recommended for a start: `docs/testing.md` §2 says what must be tested), 70%, 80%. It is a gate on every pull request, so say that a project without a preset sets where the report is written in ARC-02.
@@ -29,10 +34,10 @@ The kit's scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/` (the plugin folder, tw
 One line, so it runs the same in Bash and PowerShell:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/scaffold.mjs" --target "<dir>" --name "<name>" [--code-name <CodeName>] --summary "<summary>" --lang <lang> --preset <preset> --modules <a,b> --reviewer <tool> --merge <style> --host <host or none> --coverage <n or none>
+node "${CLAUDE_PLUGIN_ROOT}/scripts/scaffold.mjs" --target "<dir>" --name "<name>" [--code-name <CodeName>] --summary "<summary>" --lang <lang> --preset <preset> --modules <a,b> --review-policy <policy> --reviewer <tool> --model <model or default> --merge <style> --host <host or none> --coverage <n or none>
 ```
 
-Always pass `--host` and `--coverage`: `--host none` when it is not decided and `--coverage none` when there is no minimum, so a default in `~/.claude/devflow.json` never overrides the supervisor's answer. When the question was skipped because the defaults file settled it, pass that default. `--code-name` is the name in code (solution, projects, namespaces); without it the scaffold makes one from the name ("Task API" → `TaskApi`), so pass it only when the supervisor wants another. Read its output: the code name, created files, skipped files, the delivery line, phases, the git line (it runs `git init -b main` unless the folder is already inside a repository; nothing is committed), and placeholders left to fill.
+Always pass `--review-policy`, `--reviewer`, `--model` (`default` = the tool's own), `--host` and `--coverage`: `--host none` when it is not decided and `--coverage none` when there is no minimum, so a machine default never overrides the supervisor's answer. When the question was skipped because the defaults file settled it, pass that default. `--code-name` is the name in code (solution, projects, namespaces); without it the scaffold makes one from the name ("Task API" → `TaskApi`), so pass it only when the supervisor wants another. Read its output: the code name, created files, skipped files, the delivery line, phases, the git line (it runs `git init -b main` unless the folder is already inside a repository; nothing is committed), and placeholders left to fill.
 
 ## 3. Fill
 
@@ -51,4 +56,4 @@ Always pass `--host` and `--coverage`: `--host none` when it is not decided and 
 
 ## 4. Report
 
-End with the summary in the reply language (`/devflow:summary` format): what was created, the choices made (language, preset, modules, reviewer, host, merge style, coverage), how to open the board (`tools/board/build-board.cmd` on Windows, or open `docs/board/board.html` after a build), what waits on the supervisor (PM-01 review, ENV-02 remote choice, ARC-02 stack choice when there is no preset), and the next card. Nothing is committed until the supervisor asks.
+End with the summary in the reply language (`/devflow:summary` format): what was created, the choices made (language, preset, modules, review policy, reviewer and model, host, merge style, coverage), how to open the board (`tools/board/build-board.cmd` on Windows, or open `docs/board/board.html` after a build), what waits on the supervisor (PM-01 review, ENV-02 remote choice, ARC-02 stack choice when there is no preset), and the next card. Nothing is committed until the supervisor asks. Suggest `/clear` or a new session before the first card, and `/devflow:machine-setup` once per machine if not done.

@@ -1,6 +1,6 @@
 ---
 name: question
-description: Add a client or internal question to docs/questions.md and put the waiting card in clarify, or record the answer when it arrives. Use in projects made with the devflow kit that have the client module.
+description: Add a client or internal question to docs/questions.md of a devflow project (client module) and put the card in clarify, or record the answer.
 argument-hint: "ask <question> [cards] | answer <question ID> <answer>"
 ---
 

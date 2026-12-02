@@ -1,6 +1,6 @@
 ---
 name: decision
-description: Record a decision as an ADR in docs/adr (next number, index, superseding an older ADR, linking cards). Use whenever the supervisor decides something, or when a choice has to be made, in a project made with the devflow kit.
+description: Record a decision as an ADR in docs/adr of a devflow project (next number, index, superseding, linked cards). Use whenever the supervisor decides something.
 argument-hint: "<the decision, or the question to decide>"
 ---
 
@@ -14,5 +14,5 @@ Input: `$ARGUMENTS`. Format: `docs/conventions.md` §4.
 4. **Supersedes an older ADR?** Edit only the old file's status line to `superseded by ADR-NNN`; never rewrite its text. Mention the old ADR in the new one's Context.
 5. **Index:** add the row to `docs/adr/README.md` and update the old row's status.
 6. **Cards:** add `- <today> [decision] ADR-NNN: <one line>` to each card it changes, and update their acceptance criteria or `docs/requirements.md` if the decision changes them.
-7. **`CLAUDE.md`:** a decision on the stack, a constraint, a code convention or a command also updates that section of `CLAUDE.md`, naming the ADR.
+7. **`CLAUDE.md`:** a decision on the stack, a constraint, a code convention or a command also updates that section of `CLAUDE.md` in one line, naming the ADR (the reasons stay in the ADR). Nothing else goes there: no decision log, no state. A change to the review policy is made with `/devflow:review-settings`, which updates the config and the CLAUDE.md rule.
 8. Confirm to the user in one or two lines (reply language).

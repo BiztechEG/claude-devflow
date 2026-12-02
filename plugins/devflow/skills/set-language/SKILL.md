@@ -1,6 +1,7 @@
 ---
 name: set-language
-description: Switch the language Claude replies in (Egyptian Arabic or English) for the current project, or the default for new projects. Files, code and commits stay in English. Use when the user asks to change the conversation or reply language.
+description: Switch the reply language (Egyptian Arabic or English) of a devflow project, or the default for new projects. Files and code stay in English.
+disable-model-invocation: true
 argument-hint: "ar-eg | en [--global]"
 ---
 

@@ -6,16 +6,17 @@ The file formats every project made from this kit follows. The board generator, 
 
 ```
 <project>/
-├─ CLAUDE.md                 rules for Claude: roles, communication, workflow, stack, constraints
+├─ CLAUDE.md                 rules for Claude: roles, communication, workflow, stack, constraints (small: section 9)
 ├─ README.md                 one page: what it is, how to run it, where things are
 ├─ CHANGELOG.md              Keep a Changelog; one section per release tag
-├─ NEXT.md                   session hand-off: where we stopped, what comes next (short, overwritten)
+├─ NEXT.md                   session hand-off: where we stopped, what comes next (under ~150 lines, overwritten)
 ├─ .project/config.json      kit settings (section 2)
 ├─ .project/kit.json         kit version and a hash of each tool file as the kit wrote it (section 2)
-├─ .claude/settings.json     hooks: rebuild the board after edits
+├─ .claude/settings.json     hooks: rebuild the board after edits (the plugin adds a SessionStart check: section 9)
 ├─ .github/pull_request_template.md   sections every pull request description has
 ├─ docs/
 │  ├─ README.md              index of docs
+│  ├─ history/               finished items moved verbatim out of NEXT.md and CLAUDE.md, YYYY-MM.md
 │  ├─ process.md             how work flows: request → card → branch → pull request → review → done
 │  ├─ testing.md             what is tested, with which tools; checks before a pull request and a merge
 │  ├─ requirements.md        every requirement with a stable ID (section 3)
@@ -26,7 +27,7 @@ The file formats every project made from this kit follows. The board generator, 
 │  └─ reviews/               independent review output and triage (section 6)
 └─ tools/
    ├─ board/                 board generator (Node 18+, no packages)
-   ├─ checks/run-checks.mjs  runs delivery.checks and the coverage floor (section 2)
+   ├─ checks/run-checks.mjs  the context budget (section 9), then delivery.checks and the coverage floor (section 2)
    └─ review/                review batch scripts
 ```
 
@@ -40,7 +41,7 @@ Modules add files (for example `docs/questions.md` with the `client` module, `do
   "replyLanguage": "ar-eg",
   "preset": "dotnet",
   "modules": ["client"],
-  "reviewer": { "tool": "codex" },
+  "reviewer": { "tool": "codex", "policy": "required" },
   "delivery": {
     "host": "github",
     "merge": "squash",
@@ -63,8 +64,10 @@ Modules add files (for example `docs/questions.md` with the `client` module, `do
 | `replyLanguage` | `en`, `ar-eg` | Language of Claude's messages to the user, of review reports and of the board page. Files, code and commits stay in English |
 | `preset` | `none`, `dotnet`, `laravel`, `nextjs`, `python` | Stack preset applied at kickoff (the folders of the kit's `template/presets/`) |
 | `modules` | `client`, `regulated`, `migration`, `design-first`, `offline-deploy` | Optional parts (section 7) |
-| `reviewer.tool` | `codex`, `opencode`, `agents`, `none` | Independent reviewer used by `/devflow:review` |
-| `reviewer.model` | string | Model for `opencode` (for example `anthropic/claude-opus-5-5`) |
+| `reviewer.tool` | `codex`, `opencode`, `agents` (`none` from older projects = policy `off`) | Independent reviewer used by `/devflow:review` |
+| `reviewer.model` | string, optional | Model passed to the reviewer: `codex -m`, `opencode -m` (for example `anthropic/claude-opus-5-5`), the reviewer agent's `model`. Missing: the tool's default |
+| `reviewer.policy` | `required`, `optional`, `off` (missing = `required`) | `required`: `/devflow:pr merge` refuses a card without a finished triage. `optional`: review is offered; skipping it writes `[note] review skipped` in the card log. `off`: no review. Change with `/devflow:review-settings` (a policy change is an ADR); the CLAUDE.md rule between `<!-- review -->` and `<!-- /review -->` follows it |
+| `context` | optional, `{ "instructions": { "warnLines": 200, "warnKB": 15, "failLines": 300, "failKB": 30 }, "next": {…}, "memory": {…} }` | Context budgets (section 9); any key left out keeps its default |
 | `delivery.host` | `github`, `gitea`, `azure`, `local`, `null` | Where pull requests live; `null` until card ENV-02 chooses it (work as `local` meanwhile) |
 | `delivery.merge` | `squash`, `merge`, `rebase` | How `/devflow:pr merge` joins a branch to `main` |
 | `delivery.checks` | list of commands | Run in order from the project root by `tools/checks/run-checks.mjs` before a pull request and before a merge; the first failure stops |
@@ -79,7 +82,9 @@ The global default for new projects is in `~/.claude/devflow.json`:
 
 Every key is optional. Without the file: reply language `en`, preset `none`, reviewer `codex`, no modules, host not chosen, squash merge, no coverage minimum. The scaffold's `--host none` and `--coverage none` override a default here.
 
-`.project/kit.json` is written by the kit, never by hand: `{ "kit": "devflow", "version": "0.5.2", "files": { "tools/board/build-board.mjs": "<hash>", … } }`, the kit version and, for each file under `tools/board/`, `tools/checks/` and `tools/review/`, a hash of the copy the kit wrote (line endings ignored). `/devflow:update` uses it to replace the files that are only older and to keep the ones edited in the project unless the supervisor says otherwise. Edits to those tools are allowed but are kept out of later kit updates until merged by hand.
+The review defaults asked when the plugin is enabled (or changed with `/config`, or `/devflow:review-settings --global`) live in `~/.claude/settings.json` → `pluginConfigs["devflow@biztech"].options`: `review_policy` (`required` | `optional` | `off`), `reviewer` (`codex` | `opencode` | `agents`), `reviewer_model` (empty = the tool's default). They come before `defaultReviewer` and `defaultReviewerModel` here; a scaffold flag (`--review-policy`, `--reviewer`, `--model`) comes before both. `scaffold.mjs --show-defaults` prints the result.
+
+`.project/kit.json` is written by the kit, never by hand: `{ "kit": "devflow", "version": "0.6.0", "files": { "tools/board/build-board.mjs": "<hash>", … } }`, the kit version and, for each file under `tools/board/`, `tools/checks/` and `tools/review/`, a hash of the copy the kit wrote (line endings ignored). `/devflow:update` uses it to replace the files that are only older and to keep the ones edited in the project unless the supervisor says otherwise. Edits to those tools are allowed but are kept out of later kit updates until merged by hand.
 
 ## 3. Requirements (`docs/requirements.md`)
 
@@ -196,3 +201,19 @@ Notes or the rule it follows (see ADR-004).
 - Merge to `main` through a pull request (`/devflow:pr`; local only: the branch and its description) after review, the supervisor's approval and passing checks, the way `delivery.merge` says.
 - Pull request title: `<IDs>: <card title>`; description: the sections of `.github/pull_request_template.md`.
 - Tag every release handed to anyone: `v1.2.0`, `v1.3.0-rc.1`. `CHANGELOG.md` gets the section at the same time.
+
+## 9. Context budget
+
+`CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` and every file they `@import` are sent with **every request**; `NEXT.md` and the auto-memory index `MEMORY.md` (first 200 lines / 25 KB) at every session start. So they have budgets:
+
+| File | Warn over | Fail over |
+|---|---|---|
+| `CLAUDE.md` with `.claude/CLAUDE.md`, `CLAUDE.local.md` and imports (together) | 200 lines or 15 KB | 300 lines or 30 KB |
+| `NEXT.md` | 150 lines or 15 KB | 300 lines or 30 KB |
+| `MEMORY.md` of this project (`~/.claude/projects/<slug>/memory/`) | 100 lines or 10 KB | 200 lines or 25 KB |
+
+- `node tools/checks/run-checks.mjs --context` measures them (lines, KB, ~tokens = bytes / 4); `run-checks.mjs` runs it before `delivery.checks` and stops on a fail. `.project/config.json` → `context` changes the numbers.
+- `CLAUDE.md` holds rules, never state: no progress logs, no dated entries, no "current state". State is in `NEXT.md`, finished items in `docs/history/YYYY-MM.md` (moved verbatim), long command lists in `docs/testing.md` or a runbook, detail in the files of its **"Where things are"** table. No `@imports`.
+- `MEMORY.md` is an index: one line per memory (`- [Title](file.md) — hook`, under ~150 characters); detail lives in the memory files.
+- The plugin's SessionStart hook prints one line when a budget is passed or the machine settings are missing, and nothing otherwise; it never changes a file. `"sessionCheck": false` in `~/.claude/devflow.json` mutes it.
+- `/devflow:slim` moves text out verbatim, with a backup in `~/.claude/devflow-backups/` and a check that no line was lost.

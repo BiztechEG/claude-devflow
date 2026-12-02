@@ -1,6 +1,6 @@
 ---
 name: request
-description: Record a new requirement or client request with a stable ID in docs/requirements.md and create its board card. Use when the user brings a new feature, change, bug or request in a project made with the devflow kit (has .project/config.json).
+description: Record a new requirement or client request in a devflow project: stable ID in docs/requirements.md plus its board card. Use for any new feature, change or bug.
 argument-hint: "<the request in a sentence>"
 ---
 
@@ -18,5 +18,5 @@ Request: `$ARGUMENTS`. Formats: `docs/conventions.md` §3 and §5. No work start
    - `#### Log` with `- <today> [created]`.
 5. **Unclear?** A small gap that does not change the scope or the design: write it on the card as `Assumption: …` and list it in the reply. Anything bigger: with the `client` module, add the question to `docs/questions.md` (`/devflow:question`), set `status: clarify` and `q: Q-xx`. Without it, ask the supervisor now with AskUserQuestion (recommended option first).
 6. **A rule decided on the way** becomes an ADR (`/devflow:decision`).
-7. Run `node tools/board/build-board.mjs` and fix any warning.
+7. Run `node tools/board/build-board.mjs` and fix any warning. Requirements live in `docs/requirements.md` and the card, never in `CLAUDE.md`.
 8. Tell the user, in the reply language: the ID, the card, what is still open, and where it sits in the queue.

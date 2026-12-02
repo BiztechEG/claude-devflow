@@ -8,7 +8,7 @@ How work flows in {{PROJECT_NAME}}. File formats are in [conventions.md](convent
 |---|---|
 | Supervisor | Sets priorities, decides, reviews and tries every card, approves merges and releases |
 | Claude | Analysis, design, code, tests, docs, board updates, triage of review findings |
-| Reviewer | Independent read-only review of finished work (tool in `.project/config.json`) |
+| Reviewer | Independent read-only review of finished work (tool, model and policy in `.project/config.json` → `reviewer`) |
 {{CLIENT_ROLE_ROW}}
 
 ## 2. The life of a request
@@ -53,7 +53,7 @@ A card is done when:
 - every acceptance criterion is checked (`- [x]`) or explicitly moved to another card;
 - tests cover its rules and criteria as [testing.md](testing.md) §2 says, and `node tools/checks/run-checks.mjs` passes (build, the whole test suite, board{{COVERAGE_DONE}});
 - docs that describe it are updated (requirements, architecture, ADRs, README, runbook);
-- the reviewer's findings are triaged and the accepted ones fixed;
+- when review is on (`reviewer.policy` in `.project/config.json`: `required`, or `optional` and not skipped), the reviewer's findings are triaged and the accepted ones fixed; a skipped optional review leaves `[note] review skipped` in the card log;
 - the `[done]` log line says what was done, the files and how to test it;
 - the supervisor approved it{{CLIENT_DONE_RULE}}.
 
@@ -63,8 +63,8 @@ A card is done when:
 - Commits start with the card ID: `ORD-01: show the test location on the order` (several cards: all their IDs; upkeep of the board or `NEXT.md` alone: `docs:`; a kit tools update: `chore:`). Commit only when the supervisor asks. The card's log lines and status go into the same commit as the work (no line waits for a hash: `docs/conventions.md` §5), so the tree is clean when the pull request opens and when it merges.
 - Policy in `.project/config.json` → `delivery`: where pull requests live (`host`, chosen in ENV-02), how they merge (`merge`), the checks and the coverage floor. Changing it is a supervisor decision and an ADR.
 - **Pull request** (`/devflow:pr open <ID>`): the checks pass first, then the description follows `.github/pull_request_template.md` (cards, what changed, how to test, checks, docs, review, definition of done). Local only: the branch and that description, reviewed on `git diff main...<branch>`.
-- Review happens **before** merge, on the pull request's diff. One batch per card or per small group of related cards, so findings stay small and easy to triage.
-- **Merge** (`/devflow:pr merge <ID>`) only when the supervisor approved, the triage is finished, the branch is up to date with `main` and the checks pass again. {{MERGE_RULE}}
+- Review (when `reviewer.policy` is not `off`) happens **before** merge, on the pull request's diff. One batch per card or per small group of related cards, so findings stay small and easy to triage.
+- **Merge** (`/devflow:pr merge <ID>`) only when the supervisor approved, the triage is finished (policy `required`; `optional`: or the review was skipped; `off`: no review), the branch is up to date with `main` and the checks pass again. {{MERGE_RULE}}
 
 ## 7. Releases
 
@@ -75,11 +75,21 @@ A card is done when:
 ## 8. Sessions
 
 - **Start:** read `NEXT.md`, build the board, continue the card in progress or take the next card.
-- **End:** `/devflow:handoff`: `NEXT.md` is rewritten (not appended) with where we stopped, what is uncommitted, what is waiting on whom, and the next step. History lives in card logs, Git and `CHANGELOG.md`, not in `NEXT.md`.
+- **End:** `/devflow:handoff`: `NEXT.md` is rewritten (not appended) with where we stopped, what is uncommitted, what is waiting on whom, and the next step. Finished items move verbatim to `docs/history/YYYY-MM.md`; history also lives in card logs, Git and `CHANGELOG.md`.
+
+<!-- devflow:sessions -->
+**Keeping usage down** (every request carries `CLAUDE.md` and the whole conversation so far):
+
+- One card, one session. After `/devflow:handoff`, `/clear` or start a new session instead of carrying on.
+- Routine work (board upkeep, small fixes, docs) runs well on Sonnet (`/model sonnet`); keep the larger model for design and hard bugs.
+- Few sessions at once: each one spends from the same limits.
+- `CLAUDE.md` holds rules, not state: under 200 lines / 15 KB, no `@imports`. `node tools/checks/run-checks.mjs --context` measures it with `NEXT.md`; `/devflow:slim` shrinks them without losing a line.
+- Machine settings that help on every project (subagents on Sonnet, an earlier auto-compact, unused plugins off): `/devflow:machine-setup`.
+<!-- /devflow:sessions -->
 
 ## 9. Keeping docs small
 
 - One fact lives in one place; other files link to it.
-- `NEXT.md` stays under one screen. `README.md` stays one page.
+- Budgets (`node tools/checks/run-checks.mjs --context`; `.project/config.json` → `context` changes them): `CLAUDE.md` with its imports under 200 lines / 15 KB (fails over 300 / 30 KB), `NEXT.md` under 150 lines. `README.md` stays one page.
 - A file that grows past about 40 KB is split by topic.
 - Card logs are short: details belong in the commit, the PR and the ADRs.

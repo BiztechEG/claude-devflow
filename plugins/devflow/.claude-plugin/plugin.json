@@ -1,6 +1,26 @@
 {
   "name": "devflow",
-  "version": "0.5.2",
-  "description": "Project kickoff and day-to-day workflow skills: /kickoff, /request, /card, /decision, /question, /pr, /review, /handoff, /release, /summary, /set-language, /update.",
-  "author": { "name": "Biztech" }
+  "version": "0.6.0",
+  "description": "One way of working for every project: requirements with IDs, ADRs, a Markdown board, independent review, NEXT.md hand-off, releases, and checks that keep Claude Code usage down.",
+  "author": { "name": "Biztech" },
+  "userConfig": {
+    "review_policy": {
+      "type": "string",
+      "title": "Review policy for new projects",
+      "description": "required (merge waits for the review), optional (offered, may be skipped) or off. Each project can change it later with /devflow:review-settings.",
+      "default": "required"
+    },
+    "reviewer": {
+      "type": "string",
+      "title": "Reviewer for new projects",
+      "description": "codex, opencode (spends API money) or agents (a read-only reviewer agent inside Claude).",
+      "default": "codex"
+    },
+    "reviewer_model": {
+      "type": "string",
+      "title": "Reviewer model (optional)",
+      "description": "Model passed to the reviewer (codex -m, opencode -m provider/model, or an agent model such as sonnet). Empty = the tool's default.",
+      "default": ""
+    }
+  }
 }

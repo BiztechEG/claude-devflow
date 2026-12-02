@@ -5,8 +5,10 @@
 #   tools/review/run-review.sh --at 05:40 12    wait until 05:40 (a usage-limit reset), then run
 #
 # Batch N needs its scope in docs/reviews/batches/N.txt. The output is docs/reviews/batch-N.md,
-# kept as the reviewer wrote it. The reviewer comes from .project/config.json (reviewer.tool):
-# codex (default) or opencode. With "agents" the review runs inside Claude (/review), not here.
+# kept as the reviewer wrote it. The reviewer comes from .project/config.json (reviewer.tool, reviewer.model):
+# codex (default) or opencode. With "agents" the review runs inside Claude (/devflow:review), not here.
+# One run with another reviewer or model: REVIEW_TOOL=opencode REVIEW_MODEL=<model> tools/review/run-review.sh 12
+# reviewer.policy "off" refuses; REVIEW_ONCE=1 runs one review anyway (the supervisor asked for it).
 # Stops at the first failure (for example a usage limit) and says where.
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$REPO/docs/reviews"
@@ -14,11 +16,18 @@ LOG="$REPO/tools/review/logs"
 mkdir -p "$LOG"
 
 cfg() { node -e "const c=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const v=process.argv[2].split('.').reduce((o,k)=>o&&o[k],c);process.stdout.write(v==null?'':String(v))" "$REPO/.project/config.json" "$1" 2>/dev/null; }
-TOOL="$(cfg reviewer.tool)"; TOOL="${TOOL:-codex}"
-MODEL="$(cfg reviewer.model)"
+TOOL="$(cfg reviewer.tool)"
+POLICY="$(cfg reviewer.policy)"; POLICY="${POLICY:-required}"
+[ "$TOOL" = "none" ] && { POLICY="off"; TOOL=""; }
+MODEL="${REVIEW_MODEL-$(cfg reviewer.model)}"
+TOOL="${REVIEW_TOOL:-${TOOL:-codex}}"
 
+if [ "$POLICY" = "off" ] && [ "${REVIEW_ONCE:-}" != "1" ]; then
+  echo "Review is off for this project (reviewer.policy). Turn it on with /devflow:review-settings, or run one review with REVIEW_ONCE=1."
+  exit 1
+fi
 if [ "$TOOL" != "codex" ] && [ "$TOOL" != "opencode" ]; then
-  echo "reviewer.tool is '$TOOL': this script runs codex or opencode only. Use /review in Claude."
+  echo "reviewer is '$TOOL': this script runs codex or opencode only. Use /devflow:review in Claude."
   exit 1
 fi
 
@@ -58,9 +67,9 @@ for N in "$@"; do
   rm -f "$ATTEMPT"
   node "$REPO/tools/review/prompt.mjs" "$N" > "$PROMPT" || { rmdir "$LOG/batch-$N.lock"; exit 1; }
   BEFORE="$(git -C "$REPO" status --porcelain 2> /dev/null)"
-  echo "[$(date +%T)] batch $N start ($TOOL)"
+  echo "[$(date +%T)] batch $N start ($TOOL${MODEL:+, $MODEL})"
   if [ "$TOOL" = "codex" ]; then
-    codex exec -s read-only -C "$REPO" --color never -o "$ATTEMPT" - < "$PROMPT" > "$LOG/batch-$N.log" 2>&1
+    codex exec -s read-only ${MODEL:+-m "$MODEL"} -C "$REPO" --color never -o "$ATTEMPT" - < "$PROMPT" > "$LOG/batch-$N.log" 2>&1
   else
     # opencode: one batch at a time (parallel runs lock its database); stdin closed or it waits forever.
     # Its "plan" agent is read-only only as far as the user's opencode permissions say (see README).

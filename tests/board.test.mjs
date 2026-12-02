@@ -400,5 +400,188 @@ const badInc = upd(ud, '--include', 'docs/plan.md');
 ok(notProject.status === 1 && /config\.json not found/.test(notProject.stderr) && badInc.status === 1 && /not a kit file/.test(badInc.stderr), 'update: refuses a folder without .project/config.json and a non-kit --include');
 ok(existsSync(join(KIT, 'skills/update/SKILL.md')) && /scripts\/update\.mjs/.test(readFileSync(join(KIT, 'skills/update/SKILL.md'), 'utf8')) && /\.project\/kit\.json/.test(read(ud, 'docs/conventions.md')), 'update: the skill calls the script; conventions.md describes kit.json');
 
+{
+// ── usage kept down (kit 0.6.0): context budget, SessionStart check, slim, machine setup, review settings ──
+// A home of its own for each case: HOME, USERPROFILE and CLAUDE_CONFIG_DIR point at it, and this machine's
+// Claude Code env (subagent model, auto-compact window, project dir) is left out so it cannot change a result.
+const home6 = (name, { devflow, settings } = {}) => {
+  const env = homeWith(name, devflow);
+  const cfgDir = join(SCR, name, '.claude');
+  if (settings) writeFileSync(join(cfgDir, 'settings.json'), JSON.stringify(settings, null, 2));
+  for (const k of ['CLAUDE_PROJECT_DIR', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'REVIEW_TOOL', 'REVIEW_MODEL', 'REVIEW_ONCE']) delete env[k];
+  return { ...env, CLAUDE_CONFIG_DIR: cfgDir };
+};
+const GOOD_ENV = { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' };
+const bloat = (d, n) => appendFileSync(join(d, 'CLAUDE.md'), Array.from({ length: n }, (_, i) => `- state line ${i}: something that happened in a session`).join('\n') + '\n');
+const node6 = (script, args, env, opts = {}) => spawnSync('node', [script, ...args], { encoding: 'utf8', env, ...opts });
+
+// Context budget: run-checks --context, and the full run stops at it.
+const cbClean = join(SCR, 'ctx-clean'), cbWarn = join(SCR, 'ctx-warn'), cbBig = join(SCR, 'ctx-big');
+for (const d of [cbClean, cbWarn, cbBig]) sc2(d, 'T', ['--preset', 'none']);
+bloat(cbWarn, 200);
+bloat(cbBig, 400);
+const rck = (d, ...a) => node6(join(d, 'tools/checks/run-checks.mjs'), a, ENV, { cwd: d });
+const rClean = rck(cbClean, '--context'), rWarn = rck(cbWarn, '--context'), rBig = rck(cbBig, '--context');
+ok(rClean.status === 0 && /PASS\s+context budget: CLAUDE\.md/.test(rClean.stdout) && !/WARN|FAIL/.test(rClean.stdout), `context: a new project is within budget (exit ${rClean.status})`);
+ok(rWarn.status === 0 && /WARN\s+context budget: CLAUDE\.md/.test(rWarn.stdout), 'context: over the warning line warns, exit 0');
+ok(rBig.status === 1 && /FAIL\s+context budget: CLAUDE\.md/.test(rBig.stdout), 'context: over the hard limit fails, exit 1');
+const full = rck(cbBig);
+ok(full.status === 1 && /FAIL\s+context budget/.test(full.stdout) && full.stdout.split('\n').filter((l) => /^(PASS|FAIL)\s/.test(l)).every((l) => /context budget/.test(l)), 'context: the full run stops at the budget before the delivery checks');
+const cbOwn = join(SCR, 'ctx-own');
+sc2(cbOwn, 'T', ['--preset', 'none']);
+bloat(cbOwn, 400);
+const ownCfg = cfgOf(cbOwn); ownCfg.context = { instructions: { failLines: 1000, failKB: 100, warnLines: 900, warnKB: 90 } };
+writeFileSync(join(cbOwn, '.project/config.json'), JSON.stringify(ownCfg, null, 2));
+ok(rck(cbOwn, '--context').status === 0, 'context: .project/config.json → context raises the budget');
+
+// SessionStart check: silence when all is well, one JSON line otherwise, muted by sessionCheck: false.
+const SC = join(KIT, 'scripts/session-check.mjs');
+const hook = (d, env) => node6(SC, [], env, { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: d }) });
+const goodHome = home6('home-sc-good', { settings: { env: GOOD_ENV } });
+const hClean = hook(cbClean, goodHome);
+ok(hClean.status === 0 && hClean.stdout === '', `hook: a clean project on a set-up machine prints nothing ("${hClean.stdout.trim()}")`);
+const hBig = hook(cbBig, goodHome);
+const hLines = hBig.stdout.trim().split('\n');
+let hMsg = null; try { hMsg = JSON.parse(hLines[0]).systemMessage; } catch { /* stays null */ }
+ok(hBig.status === 0 && hLines.length === 1 && /^devflow: CLAUDE\.md \d+ lines/.test(hMsg ?? '') && /\/devflow:slim/.test(hMsg) && !/machine-setup/.test(hMsg), `hook: an oversized CLAUDE.md gives one JSON line with systemMessage naming /devflow:slim (${hMsg})`);
+const hSet = hook(cbClean, home6('home-sc-bare'));
+let sMsg = ''; try { sMsg = JSON.parse(hSet.stdout).systemMessage; } catch { /* stays empty */ }
+ok(/subagent model/.test(sMsg) && /auto-compact window/.test(sMsg) && /\/devflow:machine-setup/.test(sMsg), 'hook: missing machine settings name /devflow:machine-setup');
+ok(hook(cbBig, home6('home-sc-mute', { devflow: { sessionCheck: false } })).stdout === '', 'hook: "sessionCheck": false mutes it');
+const memHome = home6('home-sc-mem', { settings: { env: GOOD_ENV } });
+const slugDir = join(SCR, 'home-sc-mem', '.claude', 'projects', cbClean.replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+mkdirSync(slugDir, { recursive: true });
+writeFileSync(join(slugDir, 'MEMORY.md'), Array.from({ length: 260 }, (_, i) => `- [m${i}](m${i}.md) a memory pointer line`).join('\n'));
+let mMsg = ''; try { mMsg = JSON.parse(hook(cbClean, memHome).stdout).systemMessage; } catch { /* stays empty */ }
+ok(/MEMORY\.md \d+ lines/.test(mMsg), `hook: this project's auto memory index over budget is reported (${mMsg || 'nothing'})`);
+ok(hook(join(SCR, 'no-such-dir'), goodHome).stdout === '' && node6(SC, [], goodHome, { input: 'not json' }).status === 0, 'hook: a missing folder or bad input stays silent and never fails');
+const hooksJson = JSON.parse(readFileSync(join(KIT, 'hooks/hooks.json'), 'utf8'));
+const hk = hooksJson.hooks.SessionStart[0];
+ok(hk.matcher === 'startup|clear' && hk.hooks[0].command === 'node' && Array.isArray(hk.hooks[0].args) && /session-check\.mjs$/.test(hk.hooks[0].args[0]), 'hook: hooks.json runs session-check.mjs in exec form on startup and /clear');
+
+// /devflow:slim: backup, then verify that no line was lost.
+const SL = join(KIT, 'scripts/slim.mjs');
+const slimHome = home6('home-slim');
+const sd = join(SCR, 'slim-proj');
+sc2(sd, 'T', ['--preset', 'none']);
+bloat(sd, 400);
+const meas = JSON.parse(node6(SL, ['measure', '--target', sd, '--json'], slimHome).stdout);
+ok(meas.rows?.some?.((r) => r.level === 'fail') ?? /fail/.test(JSON.stringify(meas)), 'slim: measure reports the oversized CLAUDE.md');
+const bk = node6(SL, ['backup', '--target', sd], slimHome);
+const bkDir = bk.stdout.match(/backed up to (.+)$/m)?.[1]?.trim();
+ok(bk.status === 0 && bkDir && existsSync(join(bkDir, 'manifest.json')) && bkDir.startsWith(join(SCR, 'home-slim')), 'slim: backup copies the files outside the repository, with a manifest');
+// Move the state lines verbatim to docs/history/, as the skill does.
+const claudeNow = read(sd, 'CLAUDE.md');
+const moved = claudeNow.split('\n').filter((l) => l.startsWith('- state line '));
+writeFileSync(join(sd, 'docs/history/2026-12.md'), `# 2026-12\n\n## moved from CLAUDE.md\n\n${moved.join('\n')}\n`);
+writeFileSync(join(sd, 'CLAUDE.md'), claudeNow.split('\n').filter((l) => !l.startsWith('- state line ')).join('\n'));
+const v1 = node6(SL, ['verify', '--backup', bkDir, '--target', sd], slimHome);
+ok(v1.status === 0 && /Every non-empty line/.test(v1.stdout) && /PASS|OK/i.test(v1.stdout), `slim: verify passes when every line was moved (exit ${v1.status})`);
+writeFileSync(join(sd, 'docs/history/2026-12.md'), read(sd, 'docs/history/2026-12.md').replace('- state line 7: something that happened in a session\n', ''));
+const v2 = node6(SL, ['verify', '--backup', bkDir, '--target', sd], slimHome);
+ok(v2.status === 1 && /state line 7/.test(v2.stdout) && /1 line\(s\) lost/.test(v2.stdout), 'slim: verify fails and names a line that is nowhere now');
+
+// /devflow:machine-setup apply: merge with a backup, never drop a key; local enable is git-ignored.
+const MS = join(KIT, 'scripts/machine-setup.mjs');
+const msHome = home6('home-ms', { settings: { theme: 'dark', env: { MY_VAR: 'x', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }, enabledPlugins: { 'other@m': true } } });
+const msProj = join(SCR, 'ms-proj');
+sc2(msProj, 'T', ['--preset', 'none']);
+spawnSync('git', ['init', '-q'], { cwd: msProj });
+const msBare = join(SCR, 'ms-bare');
+rmSync(msBare, { recursive: true, force: true }); mkdirSync(msBare, { recursive: true });
+spawnSync('git', ['init', '-q'], { cwd: msBare });
+const ma = node6(MS, ['apply', '--env', 'wanted', '--compact', '150000', '--disable', 'big@m', '--enable-in', msProj, '--plugins', 'big@m'], msHome);
+const msSet = JSON.parse(readFileSync(join(SCR, 'home-ms', '.claude', 'settings.json'), 'utf8'));
+const msLocal = JSON.parse(read(msProj, '.claude/settings.local.json'));
+const backups = existsSync(join(SCR, 'home-ms', '.claude', 'devflow-backups', 'settings')) ? (await import('node:fs')).readdirSync(join(SCR, 'home-ms', '.claude', 'devflow-backups', 'settings')) : [];
+ok(ma.status === 0 && msSet.theme === 'dark' && msSet.env.MY_VAR === 'x' && msSet.env.CLAUDE_CODE_SUBAGENT_MODEL === 'sonnet' && msSet.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === '150000' && msSet.enabledPlugins['other@m'] === true && msSet.enabledPlugins['big@m'] === false, 'machine-setup: apply merges env and plugins into the user settings, keeping every other key');
+ok(backups.length === 1 && msLocal.enabledPlugins['big@m'] === true && /git: ignored/.test(ma.stdout), 'machine-setup: one backup made; the project enables the plugin locally (a new project already git-ignores the file)');
+const mb = node6(MS, ['apply', '--enable-in', msBare, '--plugins', 'big@m'], msHome);
+ok(mb.status === 0 && read(msBare, '.gitignore') === '.claude/settings.local.json\n' && /was not ignored/.test(mb.stdout), 'machine-setup: a repository that does not ignore settings.local.json gets it added to .gitignore');
+const msBad = node6(MS, ['apply', '--env', 'wanted', '--compact', '5000'], msHome);
+const msNone = node6(MS, ['apply'], msHome);
+ok(msBad.status === 1 && /100000 or more/.test(msBad.stderr) && msNone.status === 1 && /nothing to apply/.test(msNone.stderr), 'machine-setup: refuses a small compact window and an empty apply');
+
+// /devflow:review-settings: policy, tool, model, the CLAUDE.md rule, older projects, --global.
+const RS = join(KIT, 'scripts/review-settings.mjs');
+const rsHome = home6('home-rs', { settings: { theme: 'dark' } });
+const rsd = join(SCR, 'rs-proj');
+sc2(rsd, 'T', ['--preset', 'none']);
+const rs = (...a) => node6(RS, [...a, '--target', rsd], rsHome);
+const rsShow = JSON.parse(rs('show', '--json').stdout);
+ok(rsShow.tool === 'codex' && rsShow.policy === 'required' && rsShow.policySet && rsShow.claudeRule === 'marked', 'review-settings: a new project shows codex, required, a marked CLAUDE.md rule');
+const rsDry = rs('off', '--dry-run');
+ok(rsDry.status === 0 && cfgOf(rsd).reviewer.policy === 'required' && /\[dry run\]/.test(rsDry.stdout), 'review-settings: --dry-run writes nothing');
+const rsOff = rs('off');
+ok(rsOff.status === 0 && cfgOf(rsd).reviewer.policy === 'off' && /Independent review: off/.test(read(rsd, 'CLAUDE.md')) && /\/devflow:decision/.test(rsOff.stdout), 'review-settings: off writes the config and the CLAUDE.md rule, and asks for an ADR');
+rs('tool', 'agents'); rs('model', 'opus'); rs('optional');
+ok(JSON.stringify(cfgOf(rsd).reviewer) === JSON.stringify({ tool: 'agents', model: 'opus', policy: 'optional' }) && /Independent review \(optional\):.*reviewer agent, model opus/.test(read(rsd, 'CLAUDE.md')), 'review-settings: tool, model and policy change together with the rule');
+rs('model', 'default');
+ok(!('model' in cfgOf(rsd).reviewer) && (read(rsd, 'CLAUDE.md').match(/<!-- review -->/g) ?? []).length === 1, 'review-settings: model default removes the model; one rule block stays');
+rs('tool', 'none');
+ok(cfgOf(rsd).reviewer.policy === 'off' && cfgOf(rsd).reviewer.tool === 'agents', 'review-settings: tool none turns review off and keeps the tool');
+const rsBad = rs('tool', 'gpt');
+ok(rsBad.status === 1 && /tool needs one of/.test(rsBad.stderr), 'review-settings: refuses an unknown tool');
+// A project from before the markers: the old one-line rule and tool "none".
+writeFileSync(join(rsd, 'CLAUDE.md'), read(rsd, 'CLAUDE.md').replace(/<!-- review -->[\s\S]*?<!-- \/review -->/, '- **Independent review:** finished work goes to Codex.'));
+const oldCfg = cfgOf(rsd); oldCfg.reviewer = { tool: 'none' };
+writeFileSync(join(rsd, '.project/config.json'), JSON.stringify(oldCfg, null, 2));
+ok(JSON.parse(rs('show', '--json').stdout).claudeRule === 'old line (no markers)', 'review-settings: an older CLAUDE.md is recognised');
+rs('on');
+ok(JSON.stringify(cfgOf(rsd).reviewer) === JSON.stringify({ tool: 'codex', policy: 'required' }) && /<!-- review -->\n- \*\*Independent review \(required\)/.test(read(rsd, 'CLAUDE.md')) && !/goes to Codex\.$/m.test(read(rsd, 'CLAUDE.md')), 'review-settings: on turns an old "none" project into codex/required and marks the rule');
+const rsG = node6(RS, ['optional', '--global'], rsHome);
+node6(RS, ['model', 'gpt-5-codex', '--global'], rsHome);
+const rsSet = JSON.parse(readFileSync(join(SCR, 'home-rs', '.claude', 'settings.json'), 'utf8'));
+ok(rsG.status === 0 && rsSet.theme === 'dark' && rsSet.pluginConfigs['devflow@biztech'].options.review_policy === 'optional' && rsSet.pluginConfigs['devflow@biztech'].options.reviewer_model === 'gpt-5-codex' && cfgOf(rsd).reviewer.policy === 'required', 'review-settings: --global writes the plugin options for new projects only, keeping other keys');
+
+// Scaffold: review defaults from the plugin options, --show-defaults, --review-policy.
+const scHome = home6('home-scd', { settings: { pluginConfigs: { 'devflow@biztech': { options: { review_policy: 'optional', reviewer: 'agents', reviewer_model: 'sonnet' } } } } });
+const scHomeBad = home6('home-scd-bad', { settings: { pluginConfigs: { 'devflow@biztech': { options: { review_policy: 'sometimes' } } } } });
+const sd6 = (d, env, extra = []) => { if (existsSync(d)) rmSync(d, { recursive: true, force: true }); return spawnSync('node', [`${KIT}/scripts/scaffold.mjs`, '--target', d, '--name', 'T', '--summary', 'S', '--lang', 'en', '--preset', 'none', '--no-git', ...extra], { encoding: 'utf8', env }); };
+const showD = JSON.parse(spawnSync('node', [`${KIT}/scripts/scaffold.mjs`, '--show-defaults'], { encoding: 'utf8', env: scHome }).stdout);
+const showBad = JSON.parse(spawnSync('node', [`${KIT}/scripts/scaffold.mjs`, '--show-defaults'], { encoding: 'utf8', env: scHomeBad }).stdout);
+ok(showD.review.policy === 'optional' && showD.review.tool === 'agents' && showD.review.model === 'sonnet' && showBad.review.policy === 'required' && JSON.stringify(showBad.ignored).includes('sometimes'), 'scaffold: --show-defaults reads the plugin options and reports a bad one as ignored');
+const s6 = join(SCR, 'sc-plugdef');
+sd6(s6, scHome);
+ok(JSON.stringify(cfgOf(s6).reviewer) === JSON.stringify({ tool: 'agents', model: 'sonnet', policy: 'optional' }) && /<!-- review -->\n- \*\*Independent review \(optional\)/.test(read(s6, 'CLAUDE.md')), 'scaffold: the plugin options set the review of a new project');
+sd6(s6, scHome, ['--review-policy', 'required', '--reviewer', 'codex', '--model', 'default']);
+ok(JSON.stringify(cfgOf(s6).reviewer) === JSON.stringify({ tool: 'codex', policy: 'required' }), 'scaffold: flags win over the plugin options; --model default leaves the model out');
+sd6(s6, ENV, ['--reviewer', 'none']);
+const sBadPol = sd6(join(SCR, 'sc-badpol'), ENV, ['--review-policy', 'maybe']);
+ok(JSON.stringify(cfgOf(s6).reviewer) === JSON.stringify({ tool: 'codex', policy: 'off' }) && /Independent review: off/.test(read(s6, 'CLAUDE.md')) && sBadPol.status !== 0, 'scaffold: --reviewer none means policy off; a bad --review-policy is refused');
+const tmpl = read(s6, 'CLAUDE.md');
+ok(!/^@\S/m.test(tmpl) && /under 200 lines/.test(tmpl) && /docs\/history\//.test(tmpl) && existsSync(join(s6, 'docs/history/README.md')) && /devflow:sessions/.test(read(s6, 'docs/process.md')), 'template: CLAUDE.md has the budget rule and no @imports; docs/history and the sessions block exist');
+
+// Update: the sessions block of docs/process.md.
+const up6 = join(SCR, 'upd-proc');
+sc2(up6, 'T', ['--preset', 'none']);
+const procOld = read(up6, 'docs/process.md').replace(/\n*<!-- devflow:sessions -->[\s\S]*?<!-- \/devflow:sessions -->\n*/, '\n\n');
+writeFileSync(join(up6, 'docs/process.md'), procOld);
+const u6 = (...a) => spawnSync('node', [`${KIT}/scripts/update.mjs`, '--target', up6, ...a], { encoding: 'utf8', env: ENV });
+ok(/add\s+docs\/process\.md "Keeping usage down"/.test(u6().stdout) && /Context budget:/.test(u6().stdout) && /Review: policy required/.test(u6().stdout), 'update: dry run offers the sessions block and reports budget and review policy');
+u6('--apply', '--skip-process');
+ok(read(up6, 'docs/process.md') === procOld, 'update: --skip-process leaves docs/process.md alone');
+u6('--apply');
+const procNew = read(up6, 'docs/process.md');
+ok(procNew.indexOf('<!-- devflow:sessions -->') !== -1 && procNew.indexOf('<!-- devflow:sessions -->') < procNew.indexOf('## 9.') && /current\s+docs\/process\.md/.test(u6().stdout), 'update: --apply adds the block before section 9; then it is current');
+
+// run-review.sh refuses when review is off (needs Git Bash on Windows; skipped when only another bash is found).
+const bashV = spawnSync('bash', ['--version'], { encoding: 'utf8' });
+if (bashV.status === 0 && (process.platform !== 'win32' || /msys|cygwin/i.test(bashV.stdout))) {
+  const rr = spawnSync('bash', ['tools/review/run-review.sh', '1'], { cwd: s6, encoding: 'utf8', env: ENV });
+  ok(rr.status === 1 && /Review is off/.test(rr.stdout), 'run-review: policy off refuses to run');
+} else console.log('SKIP  run-review: no Git Bash on PATH');
+
+// Keep devflow itself cheap: short skill descriptions; setup skills are not loaded into context.
+const { readdirSync: rd6 } = await import('node:fs');
+const skills = rd6(join(KIT, 'skills')).map((n) => ({ n, t: readFileSync(join(KIT, 'skills', n, 'SKILL.md'), 'utf8') }));
+const descOf = (t) => (t.match(/^description:\s*(.+)$/m)?.[1] ?? '').replace(/^["']|["']$/g, '');
+const longDesc = skills.filter((s) => descOf(s.t).length > 200 || !descOf(s.t));
+ok(!longDesc.length, `skills: every description is under 200 characters${longDesc.length ? ` (${longDesc.map((s) => s.n).join(', ')})` : ''}`);
+const manual = ['kickoff', 'update', 'slim', 'machine-setup', 'set-language', 'release'];
+ok(manual.every((n) => /^disable-model-invocation:\s*true$/m.test(skills.find((s) => s.n === n)?.t ?? '')), 'skills: kickoff, update, slim, machine-setup, set-language and release are user-only');
+ok(/^model:\s*sonnet$/m.test(readFileSync(join(KIT, 'agents/reviewer.md'), 'utf8')), 'agents: the reviewer runs on Sonnet');
+
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

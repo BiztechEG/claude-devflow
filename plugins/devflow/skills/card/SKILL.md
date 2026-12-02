@@ -1,6 +1,6 @@
 ---
 name: card
-description: Add a work card (not a client requirement) to the board of a project made with the devflow kit, or start/finish a card with the right status and log lines. Use for setup, architecture, environment, validation or other internal work, and for work discovered while doing another card.
+description: Add an internal work card (setup, architecture, environment, found work) to a devflow project's board, or start or finish a card with the right status and log lines.
 argument-hint: "new <title> | start <ID> | done <ID>"
 ---
 
@@ -31,4 +31,4 @@ Arguments: `$ARGUMENTS`. Format: `docs/conventions.md` §5. Statuses and the def
 
 Only when the supervisor says so: log `- <today> [approved] <by whom, what>` and set `status: done`. With the `client` module a requirement card goes to `uat` first and becomes `done` only after the client accepts it (`[uat]`, then `[approved]`).
 
-Valid log types only: `created`, `start`, `progress`, `done`, `issue`, `fix`, `decision`, `client`, `uat`, `approved`, `blocked`, `note`. A card the supervisor defers is `status: decision`, not a new log type. Run `node tools/board/build-board.mjs` after edits (the hook does it too) and fix warnings.
+Valid log types only: `created`, `start`, `progress`, `done`, `issue`, `fix`, `decision`, `client`, `uat`, `approved`, `blocked`, `note`. A card the supervisor defers is `status: decision`, not a new log type. Run `node tools/board/build-board.mjs` after edits (the hook does it too) and fix warnings. Never write state, progress or logs into `CLAUDE.md` (it is sent with every request): state goes to the card log and `NEXT.md`.

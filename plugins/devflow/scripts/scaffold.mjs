@@ -6,20 +6,26 @@
  *   node scaffold.mjs --target <dir> --name "Project name" [--code-name ProjectName]
  *        [--summary "One paragraph"] [--lang en|ar-eg] [--preset none|dotnet|laravel|nextjs|python]
  *        [--modules client,regulated,migration,design-first,offline-deploy]
- *        [--reviewer codex|opencode|agents|none] [--model <opencode model>]
+ *        [--reviewer codex|opencode|agents|none] [--model <reviewer model>|default]
+ *        [--review-policy required|optional|off]
  *        [--host github|gitea|azure|local|none] [--merge squash|merge|rebase] [--coverage <min %>|none]
  *        (none = not chosen / no minimum, even when the defaults file sets one)
  *        [--no-git] [--dry-run]
+ *   node scaffold.mjs --show-defaults    prints the review defaults of this machine as JSON and exits
  *
  * Defaults come from ~/.claude/devflow.json ({ "defaultReplyLanguage", "defaultPreset",
  * "defaultReviewer", "defaultReviewerModel", "defaultModules", "defaultHost", "defaultMerge", "defaultCoverage" });
  * without it, from ~/.claude/project-starter.json, the name before the kit was renamed.
+ * The review settings chosen when the plugin was enabled (~/.claude/settings.json → pluginConfigs["devflow@biztech"]
+ * → options: review_policy, reviewer, reviewer_model) come before devflow.json; a flag comes before both.
  * Node 18+, no packages.
  */
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname, relative, resolve, extname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KIT_FILE, hashOf, kitTools, kitRecord } from './kit-tools.mjs';
+import { pluginOptions } from './user-settings.mjs';
+import { POLICIES, TOOLS, ruleBlock } from './review-policy.mjs';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 
@@ -28,8 +34,8 @@ const TEMPLATE = join(HERE, '..', 'template');
 
 // ─── Arguments and defaults ──────────────────────────────────────────────────
 
-const VALUED = ['target', 'name', 'code-name', 'summary', 'lang', 'preset', 'modules', 'reviewer', 'model', 'host', 'merge', 'coverage'];
-const FLAGS = ['no-git', 'dry-run'];
+const VALUED = ['target', 'name', 'code-name', 'summary', 'lang', 'preset', 'modules', 'reviewer', 'model', 'review-policy', 'host', 'merge', 'coverage'];
+const FLAGS = ['no-git', 'dry-run', 'show-defaults'];
 const fail = (msg) => { console.error(`✕ ${msg}`); process.exit(1); };
 
 const argv = process.argv.slice(2);
@@ -54,6 +60,22 @@ const flag = (name) => args[name] === true;
 const globalFile = ['devflow.json', 'project-starter.json'].map((f) => join(homedir(), '.claude', f)).find((f) => existsSync(f)) ?? join(homedir(), '.claude', 'devflow.json');
 const defaults = existsSync(globalFile) ? JSON.parse(readFileSync(globalFile, 'utf8')) : {};
 
+// Review defaults: plugin options (asked when the plugin was enabled, or set with /config) > devflow.json > built in.
+// Plugin options are plain strings; a value that is not one of the choices is ignored and reported by --show-defaults.
+const plug = pluginOptions();
+const pick = (v, ok) => (typeof v === 'string' && ok.includes(v.trim().toLowerCase()) ? v.trim().toLowerCase() : undefined);
+const reviewDefaults = {
+  policy: pick(plug.review_policy, POLICIES) ?? 'required',
+  tool: pick(plug.reviewer, TOOLS) ?? defaults.defaultReviewer ?? 'codex',
+  model: (typeof plug.reviewer_model === 'string' && plug.reviewer_model.trim()) || defaults.defaultReviewerModel || null,
+};
+if (flag('show-defaults')) {
+  const ignored = [['review_policy', POLICIES], ['reviewer', TOOLS]]
+    .filter(([k, ok]) => plug[k] !== undefined && plug[k] !== '' && !pick(plug[k], ok)).map(([k]) => `${k}="${plug[k]}"`);
+  console.log(JSON.stringify({ review: reviewDefaults, from: { pluginOptions: Object.keys(plug).length > 0, defaultsFile: existsSync(globalFile) ? globalFile : null }, ignored }, null, 2));
+  process.exit(0);
+}
+
 const target = resolve(opt('target') ?? '.');
 const name = opt('name') ?? basename(target);
 // The name used in code (solution, projects, namespaces): "Task API" → "TaskApi". Without ASCII letters it cannot be
@@ -70,8 +92,11 @@ const summary = opt('summary');
 const lang = opt('lang') ?? defaults.defaultReplyLanguage ?? 'en';
 const preset = opt('preset') ?? defaults.defaultPreset ?? 'none';
 const modules = [...new Set((opt('modules') ?? (defaults.defaultModules ?? []).join(',')).split(',').map((m) => m.trim()).filter(Boolean))];
-const reviewer = opt('reviewer') ?? defaults.defaultReviewer ?? 'codex';
-const model = opt('model') ?? defaults.defaultReviewerModel;
+const reviewer = opt('reviewer') ?? reviewDefaults.tool;
+// "--model default" = no model: the tool's own default.
+const model = opt('model') === 'default' ? null : opt('model') ?? reviewDefaults.model;
+// reviewer none (older choice) = review off.
+const reviewPolicy = reviewer === 'none' ? 'off' : opt('review-policy') ?? reviewDefaults.policy;
 // Delivery: where pull requests live (null = not chosen yet, card ENV-02), how they merge, and the coverage floor.
 // "none" on the command line means "not chosen" or "no minimum" and overrides the defaults file.
 const host = opt('host') === 'none' ? null : opt('host') ?? defaults.defaultHost ?? null;
@@ -89,7 +114,8 @@ if (existsSync(join(target, '.project', 'config.json'))) {
 }
 if (codeName !== null && !CODE_NAME_RE.test(codeName)) fail(`--code-name "${codeName}" must start with a letter and hold only letters and digits, with dots between parts (TaskApi, Contoso.Orders).`);
 if (!['en', 'ar-eg'].includes(lang)) fail(`Unknown language "${lang}" (en | ar-eg).`);
-if (!['codex', 'opencode', 'agents', 'none'].includes(reviewer)) fail(`Unknown reviewer "${reviewer}".`);
+if (![...TOOLS, 'none'].includes(reviewer)) fail(`Unknown reviewer "${reviewer}" (codex | opencode | agents | none).`);
+if (!POLICIES.includes(reviewPolicy)) fail(`Unknown review policy "${reviewPolicy}" (required | optional | off).`);
 if (host !== null && !['github', 'gitea', 'azure', 'local'].includes(host)) fail(`Unknown host "${host}" (github | gitea | azure | local | none).`);
 if (!['squash', 'merge', 'rebase'].includes(merge)) fail(`Unknown merge style "${merge}" (squash | merge | rebase).`);
 if (coverageMin !== null && !(Number.isInteger(coverageMin) && coverageMin >= 1 && coverageMin <= 100)) fail(`${opt('coverage') !== undefined ? '--coverage' : `defaultCoverage in ${globalFile}`} needs a whole percent from 1 to 100 (or none), not "${coverageArg}".`);
@@ -155,6 +181,7 @@ const phaseRows = phases.map((p) => `| ${p.n} | ${p.title} | ${p.goal}${p.gates 
 
 const bullets = (xs) => xs.map((x) => (x.startsWith('- ') ? x : `- ${x}`)).join('\n');
 const constraints = [...(presetDef?.constraints ?? []), ...moduleDefs.flatMap((m) => m.constraints ?? [])];
+const reviewerConfig = { tool: reviewer === 'none' ? 'codex' : reviewer, ...(model ? { model } : {}), policy: reviewPolicy };
 const values = {
   PROJECT_NAME: name,
   CODE_NAME: codeName ?? '{{CODE_NAME}}',
@@ -202,12 +229,8 @@ The supervisor chooses the language, framework, data store and test tools; each 
   CONSTRAINTS: constraints.length ? bullets(constraints) : '- None recorded yet. Add each one as it is agreed, with its ADR.',
   CODE_CONVENTIONS: [...(presetDef?.codeConventions ?? []), ...moduleDefs.flatMap((m) => m.codeConventions ?? [])].join('\n'),
   COMMANDS: (presetDef?.commands ?? []).join('\n'),
-  REVIEW_COMMAND: {
-    codex: '- Review batch: `/devflow:review` (runs `bash tools/review/run-review.sh <n…>`; Codex usage: `node tools/review/usage.mjs`)',
-    opencode: '- Review batch: `/devflow:review` (runs `bash tools/review/run-review.sh <n…>`; opencode spends API money: ask first)',
-    agents: '- Review batch: `/devflow:review` (a read-only reviewer agent inside Claude; `run-review.sh` is not used)',
-    none: '',
-  }[reviewer],
+  REVIEW_COMMAND: '- Review batch: `/devflow:review` (reviewer, model and policy: `.project/config.json` → `reviewer`; change them with `/devflow:review-settings`)',
+  REVIEW_RULE: ruleBlock(reviewerConfig),
   TEST_COMMAND: presetDef?.testCommand ?? 'the test command in CLAUDE.md',
   RUN_STEPS: presetDef?.runSteps ?? 'To be written with ENV-01.',
   MODULE_DOCS: moduleDefs.flatMap((m) => m.docs ?? []).map(([f, what]) => `| \`${f}\` | ${what} |`).join('\n'),
@@ -279,7 +302,7 @@ const config = {
   replyLanguage: lang,
   preset,
   modules,
-  reviewer: model ? { tool: reviewer, model } : { tool: reviewer },
+  reviewer: reviewerConfig,
   delivery,
   board: {
     layers: {
@@ -335,7 +358,7 @@ if (!dryRun) {
 }
 
 console.log(`${dryRun ? '[dry run] ' : ''}✔ ${name} → ${target}`);
-console.log(`  code name ${codeName ?? 'not guessed: fill {{CODE_NAME}}'} · language ${lang} · preset ${preset} · modules ${modules.join(', ') || 'none'} · reviewer ${reviewer}`);
+console.log(`  code name ${codeName ?? 'not guessed: fill {{CODE_NAME}}'} · language ${lang} · preset ${preset} · modules ${modules.join(', ') || 'none'} · review ${reviewPolicy === 'off' ? 'off' : `${reviewPolicy} (${reviewerConfig.tool}${model ? `, ${model}` : ''})`}`);
 console.log(`  delivery: host ${host ?? 'not chosen (ENV-02)'} · merge ${merge} · coverage ${coverageMin === null ? 'no minimum' : `${coverageMin}%`} · ${checks.length} checks`);
 console.log(`  phases: ${phaseDiagram}`);
 console.log(`  created ${created.length} files${skipped.length ? `, skipped ${skipped.length} that already exist:` : ''}`);

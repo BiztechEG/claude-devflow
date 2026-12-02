@@ -4,6 +4,9 @@ docs/board/board.html
 # Review run logs
 tools/review/logs/
 
+# Personal Claude Code settings (plugins enabled per project, /devflow:machine-setup)
+.claude/settings.local.json
+
 # Client files, backups and secrets never go to Git
 client-files/
 *.bak
