@@ -2,7 +2,7 @@
 
 Changes to the devflow plugin. Versions follow [Semantic Versioning](https://semver.org/); the version is `plugins/devflow/.claude-plugin/plugin.json` → `version`. Existing projects pick up tool changes with `/devflow:update`.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-05
 
 ### Added
 - `/devflow:autopilot` (optional, typed by the supervisor only): works through approved cards with a fresh background session per step (`claude --bg --remote-control`), the card session then the review session, and a hand-off at the end. Questions, push and pull request permissions and the merge question reach the Claude app; a declined merge, a failed step or a supervisor decision stops the run; a usage limit is waited out and the same session resumed; one run per project (a lock), and no new run while a session from the last one is still open. `plan`, `start`, `status`, `stop`; settings in `.project/config.json` → `autopilot`; state in `.project/autopilot/` (ignored).
