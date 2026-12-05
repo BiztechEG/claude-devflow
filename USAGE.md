@@ -68,6 +68,7 @@ What must be tested and which checks must pass before a pull request and a merge
 ## 5. Reviews
 
 - **codex** (default): Claude checks both Codex limits first and runs the batch only if there is room; otherwise it says when to retry.
+  - **Several Codex accounts** (for example a personal and a work subscription): log each one in once in its own folder, `CODEX_HOME=~/.codex-work codex login`, and list the folders in `~/.claude/devflow.json` as `"codexHomes": ["~/.codex", "~/.codex-work"]` (or in the `CODEX_HOMES` variable, `;`-separated on Windows, `:` elsewhere). `node tools/review/usage.mjs` then shows each account, and `run-review.sh` sends each batch on the account with the most room and tries the next one once if it hits the limit. `/devflow:doctor` lists the accounts and warns about a missing folder. Projects from before 0.8.0 get this with `/devflow:update`.
 - **agents**: a read-only reviewer agent inside Claude; no other tool needed.
 - **opencode**: costs API money; Claude asks before each batch.
 

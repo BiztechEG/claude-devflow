@@ -2,6 +2,23 @@
 
 Changes to the devflow plugin. Versions follow [Semantic Versioning](https://semver.org/); the version is `plugins/devflow/.claude-plugin/plugin.json` → `version`. Existing projects pick up tool changes with `/devflow:update`.
 
+## [0.8.0] - 2026-12-05
+
+Several Codex accounts for the review tools.
+
+### Added
+- **Several Codex accounts.** Each account is its own `CODEX_HOME` folder, logged in once with `CODEX_HOME=<folder> codex login`. List them in `~/.claude/devflow.json` as `"codexHomes": [...]`, or in the `CODEX_HOMES` variable (`;` on Windows, `:` elsewhere; `~` is expanded), which comes first. With neither, the one account is `CODEX_HOME`, else `~/.codex`.
+  - `tools/review/usage.mjs` shows each account's 5-hour and weekly figures with its folder. `--pick <percent>` prints the folder with the most room above that percent, or exits 1 with the earliest reset; `--homes` lists the folders. A folder with no session files yet has unknown usage and is picked last. It reads only `<folder>/sessions`, never `auth.json`, tokens or emails.
+  - `tools/review/run-review.sh` (codex) picks the account before each batch, runs codex with `CODEX_HOME` set to it, names the folder in the `batch N start` line, and on a usage-limit failure tries the next account once before it stops. `REVIEW_MIN_LEFT` (default 25) sets the room an account needs. With one account it runs as before.
+  - `/devflow:doctor` shows an INFO row with the accounts and warns about a listed folder that does not exist or a `codexHomes` that is not a list.
+  - The review skill and `docs/conventions.md` explain how to add an account, and the triage batch row names the account folder.
+
+### Changed
+- `usage.mjs` respects `CODEX_HOME` with one account (it always read `~/.codex` before). With `CODEX_HOMES`, `codexHomes` and `CODEX_HOME` unset, its output is the same as before.
+- `run-review.sh` already passed `reviewer.model` as `codex -m`; a test now covers it.
+
+Existing projects get the new `usage.mjs` and `run-review.sh` with `/devflow:update`.
+
 ## [0.7.0] - 2026-12-02
 
 Help, a health check, effort that follows the task, and a reminder to start a new conversation per card.

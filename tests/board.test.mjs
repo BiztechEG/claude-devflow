@@ -408,7 +408,7 @@ const home6 = (name, { devflow, settings } = {}) => {
   const env = homeWith(name, devflow);
   const cfgDir = join(SCR, name, '.claude');
   if (settings) writeFileSync(join(cfgDir, 'settings.json'), JSON.stringify(settings, null, 2));
-  for (const k of ['CLAUDE_PROJECT_DIR', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'REVIEW_TOOL', 'REVIEW_MODEL', 'REVIEW_ONCE']) delete env[k];
+  for (const k of ['CLAUDE_PROJECT_DIR', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'REVIEW_TOOL', 'REVIEW_MODEL', 'REVIEW_ONCE', 'REVIEW_MIN_LEFT', 'CODEX_HOME', 'CODEX_HOMES']) delete env[k];
   return { ...env, CLAUDE_CONFIG_DIR: cfgDir };
 };
 const GOOD_ENV = { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' };
@@ -814,6 +814,113 @@ ok(!effBad.length, `skills: effort per skill; none on the skills Claude runs mid
 ok(['deep', 'quick'].every((n) => !/^disable-model-invocation:/m.test(skills.find((s) => s.n === n)?.t ?? 'x')) && /^effort:\s*high$/m.test(readFileSync(join(KIT, 'agents/reviewer.md'), 'utf8')), 'skills: deep and quick are model-invocable; the reviewer agent runs at high effort');
 ok(['card', 'summary', 'pr'].every((n) => /\/devflow:handoff`, then `\/clear/.test(skills.find((s) => s.n === n)?.t ?? '')), 'skills: card, summary and pr end with the handoff-then-/clear notice');
 ok(/^model:\s*sonnet$/m.test(readFileSync(join(KIT, 'agents/reviewer.md'), 'utf8')), 'agents: the reviewer runs on Sonnet');
+
+// ── kit 0.8.0: several Codex accounts (usage.mjs, run-review.sh, doctor) ──
+// Fixture accounts: a folder with a session file holding Codex limit figures (and an auth.json that must never show),
+// a folder with no session files (a fresh login), a nearly used-up one, and one that does not exist.
+const USG = join(KIT, 'template/core/tools/review/usage.mjs');
+const SEP8 = process.platform === 'win32' ? ';' : ':';
+const cxRoot = join(SCR, 'cx');
+rmSync(cxRoot, { recursive: true, force: true });
+const now8 = Math.floor(Date.now() / 1000);
+const cxAcct = (h, primary, secondary) => {
+  mkdirSync(h, { recursive: true });
+  if (primary == null) return h;
+  const d = join(h, 'sessions', '2026', '12', '05');
+  mkdirSync(d, { recursive: true });
+  const figures = { limit_id: 'codex', primary: { used_percent: primary, window_minutes: 300, resets_at: now8 + 3 * 3600 }, secondary: { used_percent: secondary, window_minutes: 10080, resets_at: now8 + 3 * 86400 } };
+  writeFileSync(join(d, 'rollout-2026-12-05T10-00-00-x.jsonl'), `${JSON.stringify({ type: 'session_meta' })}\n${JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', rate_limits: figures } })}\n`);
+  writeFileSync(join(h, 'auth.json'), '{"tokens":{"access_token":"SECRET-TOKEN-XYZ"},"email":"someone@example.com"}');
+  return h;
+};
+const cxOne = cxAcct(join(cxRoot, 'acct-one'), 40, 10), cxTwo = cxAcct(join(cxRoot, 'acct-two')), cxLow = cxAcct(join(cxRoot, 'acct-low'), 90, 50);
+const cxMissing = join(cxRoot, 'acct-missing');
+const cxBase = home6('home-cx');
+cxAcct(join(SCR, 'home-cx', '.codex'), 40, 10);
+const usg = (homes, args = [], extra = {}) => node6(USG, args, { ...cxBase, ...(homes ? { CODEX_HOMES: homes.join(SEP8) } : {}), ...extra });
+const noSecret = (r) => !/SECRET-TOKEN|example\.com/.test(r.stdout + r.stderr);
+
+// One account (CODEX_HOMES, codexHomes and CODEX_HOME unset): the report of 0.7.0, word for word.
+const u1 = usg(null);
+ok(u1.status === 0 && /^5-hour  used  40\.0%  left  60\.0%  resets .+\nweekly  used  10\.0%  left  90\.0%  resets .+\n  -> a batch goes only if its estimated use is under 60% \(5-hour\): small batch about 5-15%, normal 15-25%\. Otherwise wait for the reset at .+\n$/.test(u1.stdout) && noSecret(u1), `usage: one account prints the 0.7.0 report (${u1.stdout.trim().split('\n')[0]})`);
+const u0 = node6(USG, [], home6('home-cx-none'));
+ok(u0.status === 0 && u0.stdout === 'No Codex session files found.\n', 'usage: no ~/.codex prints the 0.7.0 line');
+ok(usg(null, [], { CODEX_HOME: cxLow }).stdout.startsWith('5-hour  used  90.0%'), 'usage: one account follows CODEX_HOME');
+
+// Several accounts: each one listed with its folder; the unknown one is picked last; a missing folder is never picked.
+const all8 = [cxOne, cxTwo, cxLow, cxMissing];
+const uN = usg(all8);
+const acctLines = uN.stdout.split('\n').filter((l) => l.startsWith('account '));
+ok(uN.status === 0 && acctLines.length === 4 && all8.every((h, i) => acctLines[i] === `account ${h}`) && /used  40\.0%/.test(uN.stdout) && /usage unknown/.test(uN.stdout) && /folder not found: log in with CODEX_HOME=<folder> codex login/.test(uN.stdout) && uN.stdout.includes(`most room: ${cxOne} (60% left`) && noSecret(uN), 'usage: several accounts are listed with their folders, never auth.json');
+ok(usg(all8, ['--homes']).stdout === all8.map((h) => `${h}\n`).join(''), 'usage: --homes prints the folders in order');
+const pk = (homes, ...a) => usg(homes, ['--pick', ...a]);
+ok(pk(all8, '25').stdout === `${cxOne}\n` && pk(all8, '25', '--skip', cxOne).stdout === `${cxTwo}\n`, 'usage: --pick takes the most room, then the unknown account');
+const pkNone = pk([cxOne, cxLow], '70');
+ok(pkNone.status === 1 && pkNone.stdout === '' && /No Codex account has more than 70% left in both windows\. The earliest reset is .+ \(run-review\.sh --at \d\d:\d\d <batch>\)\./.test(pkNone.stderr), `usage: --pick with no room exits 1 with the earliest reset (${pkNone.stderr.trim()})`);
+ok(pk([cxLow, cxMissing], '25').status === 1 && pk(all8, '100').status === 2 && usg(all8, ['--bogus']).status === 2, 'usage: a missing folder is never picked; a bad percent or argument exits 2');
+
+// The list from ~/.claude/devflow.json ("~" expanded); CODEX_HOMES comes first; a bad list is reported and ignored.
+const cxJson = home6('home-cx-json', { devflow: { codexHomes: ['~/.codex', cxTwo] } });
+ok(node6(USG, ['--homes'], cxJson).stdout === `${join(SCR, 'home-cx-json', '.codex')}\n${cxTwo}\n` && node6(USG, ['--homes'], { ...cxJson, CODEX_HOMES: cxLow }).stdout === `${cxLow}\n`, 'usage: codexHomes in devflow.json, "~" expanded; CODEX_HOMES wins');
+const cxBad = node6(USG, ['--homes'], home6('home-cx-bad', { devflow: { codexHomes: 'x' } }));
+ok(cxBad.stdout === `${join(SCR, 'home-cx-bad', '.codex')}\n` && /"codexHomes" is not a list/.test(cxBad.stderr), 'usage: a codexHomes that is not a list is reported and the default used');
+
+// doctor: the accounts as an INFO row, a WARN per missing folder and for a bad list; nothing when none are set.
+const drCx = drJson(cbClean, { ...home7('home-dr-cx', { settings: { env: GOOD_ENV } }), CODEX_HOMES: [cxOne, cxMissing].join(SEP8) });
+ok(drCx.machine?.some((r) => r.level === 'info' && /^Codex accounts: 2 \(CODEX_HOMES\)/.test(r.text)) && drCx.machine?.some((r) => r.level === 'warn' && r.text.includes(cxMissing) && /codex login/.test(r.fix ?? '')), `doctor: Codex accounts row, and a WARN for a missing folder (${JSON.stringify(drCx.machine?.filter((r) => /Codex/.test(r.text)))})`);
+const drCxBad = drJson(cbClean, home7('home-dr-cxbad', { settings: { env: GOOD_ENV }, devflow: { codexHomes: 'x' } }));
+ok(drCxBad.machine?.some((r) => r.level === 'warn' && /codexHomes/.test(r.text)) && !dClean.machine?.some((r) => /Codex accounts/.test(r.text)), 'doctor: a bad codexHomes warns; no Codex row when no accounts are set');
+
+// run-review.sh with a fake codex on PATH: it records CODEX_HOME and its arguments, and hits the usage limit
+// for the accounts whose folder contains FAKE_LIMIT.
+if (bashV.status === 0 && (process.platform !== 'win32' || /msys|cygwin/i.test(bashV.stdout))) {
+  const rr8 = join(SCR, 'rr8');
+  sc2(rr8, 'T', ['--preset', 'none']);
+  for (const n of [1, 2, 3, 4]) writeFileSync(join(rr8, 'docs', 'reviews', 'batches', `${n}.txt`), `Batch ${n}: review README.md only. Run no builds or tests.\n`);
+  const fakeDir = join(SCR, 'fake-codex');
+  rmSync(fakeDir, { recursive: true, force: true }); mkdirSync(fakeDir, { recursive: true });
+  writeFileSync(join(fakeDir, 'codex'), [
+    '#!/bin/sh',
+    'echo "home=$CODEX_HOME args=$*" >> "$FAKE_LOG"',
+    'out=""; prev=""',
+    'for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done',
+    'cat > /dev/null',
+    'if [ -n "$FAKE_LIMIT" ]; then case "$CODEX_HOME" in *"$FAKE_LIMIT"*) echo "ERROR: You\u2019ve hit your usage limit. Upgrade to Pro"; exit 1;; esac; fi',
+    'echo "# review from $CODEX_HOME" > "$out"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const fakeLog = join(fakeDir, 'calls.log');
+  const rrEnv = (extra) => {
+    const env = { ...cxBase, FAKE_LOG: fakeLog, ...extra };
+    const path = Object.keys(env).filter((k) => /^path$/i.test(k)).map((k) => { const v = env[k]; delete env[k]; return v; })[0] ?? '';
+    env.PATH = `${fakeDir}${SEP8}${path}`;
+    return env;
+  };
+  const calls = () => (existsSync(fakeLog) ? readFileSync(fakeLog, 'utf8').split('\n').filter(Boolean) : []);
+  const rrRun = (n, extra) => spawnSync('bash', ['tools/review/run-review.sh', String(n)], { cwd: rr8, encoding: 'utf8', env: rrEnv(extra) });
+
+  // Several accounts: the first hits the limit, the batch is tried once on the next one; -m reaches codex.
+  const rA = rrRun(1, { CODEX_HOMES: [cxOne, cxTwo, cxLow].join(SEP8), FAKE_LIMIT: 'acct-one', REVIEW_MODEL: 'gpt-test' });
+  const cA = calls();
+  ok(rA.status === 0 && rA.stdout.includes(`batch 1 start (codex, gpt-test, account ${cxOne})`) && rA.stdout.includes(`hit the usage limit on ${cxOne}; trying account ${cxTwo}`) && rA.stdout.includes(`batch 1 exit 0 (account ${cxTwo})`), `run-review: picks the account, names it, and moves to the next one on a usage limit (${rA.stdout.trim().split('\n').slice(-3).join(' | ')})`);
+  ok(cA.length === 2 && cA[0].startsWith(`home=${cxOne} `) && cA[1].startsWith(`home=${cxTwo} `) && cA.every((l) => /args=exec -s read-only -m gpt-test -C /.test(l)) && /acct-two/.test(read(rr8, 'docs/reviews/batch-1.md')) && existsSync(join(rr8, 'tools/review/logs/batch-1.limit.log')) && noSecret(rA), `run-review: codex ran read-only with -m on the two accounts (${cA.join(' | ')})`);
+
+  // One account: no pick, no account in the lines, codex keeps the shell's CODEX_HOME; reviewer.model from the config.
+  const cfg8 = JSON.parse(read(rr8, '.project/config.json'));
+  cfg8.reviewer = { ...cfg8.reviewer, model: 'cfg-model' };
+  writeFileSync(join(rr8, '.project/config.json'), JSON.stringify(cfg8, null, 2));
+  const rB = rrRun(2, {});
+  const cB = calls().slice(2);
+  ok(rB.status === 0 && /batch 2 start \(codex, cfg-model\)\n/.test(rB.stdout) && !/account/.test(rB.stdout) && cB.length === 1 && cB[0].startsWith('home= ') && / -m cfg-model /.test(cB[0]), `run-review: one account runs as before, with reviewer.model as -m (${cB.join(' | ')})`);
+
+  // No account with room: stop before codex runs, and free the batch number.
+  const rC = rrRun(3, { CODEX_HOMES: [cxLow, cxMissing].join(SEP8) });
+  ok(rC.status === 1 && /Stopped before batch 3/.test(rC.stdout) && /No Codex account has more than 25%/.test(rC.stderr) && calls().length === 3 && !existsSync(join(rr8, 'tools/review/logs/batch-3.lock')), 'run-review: no account with room stops before codex runs');
+
+  // Every account at its limit: one retry only, then stop.
+  const rD = rrRun(4, { CODEX_HOMES: [cxOne, cxTwo].join(SEP8), FAKE_LIMIT: 'acct-' });
+  ok(rD.status !== 0 && calls().length === 5 && /Stopped at batch 4/.test(rD.stdout) && !existsSync(join(rr8, 'docs/reviews/batch-4.md')), `run-review: a second usage limit stops after one retry (${calls().length - 3} calls)`);
+} else console.log('SKIP  run-review accounts: no Git Bash on PATH');
 
 }
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');

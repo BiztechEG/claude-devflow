@@ -55,7 +55,7 @@ Optional defaults for new projects, in `~/.claude/devflow.json`:
 { "defaultReplyLanguage": "ar-eg", "defaultPreset": "dotnet", "defaultReviewer": "codex", "defaultReviewerModel": "anthropic/claude-opus-5-5", "defaultModules": [], "defaultHost": "github", "defaultMerge": "squash", "defaultCoverage": 80 }
 ```
 
-Every key is optional. The plugin options above come before `defaultReviewer` and `defaultReviewerModel`; `"sessionCheck": false` mutes the SessionStart check. Without the file: reply language `en`, preset `none`, reviewer `codex`, no modules, host not chosen (card ENV-02), squash merge, no coverage minimum.
+Every key is optional. The plugin options above come before `defaultReviewer` and `defaultReviewerModel`; `"sessionCheck": false` mutes the SessionStart check; `"codexHomes": ["~/.codex", "~/.codex-work"]` lists several Codex accounts for the review tools (each folder logged in once with `CODEX_HOME=<folder> codex login`; see [USAGE.md](USAGE.md) §5). Without the file: reply language `en`, preset `none`, reviewer `codex`, no modules, host not chosen (card ENV-02), squash merge, no coverage minimum.
 
 `/devflow:set-language ar-eg --global` writes the language default for you.
 

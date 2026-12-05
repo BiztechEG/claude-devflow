@@ -9,6 +9,10 @@
 # codex (default) or opencode. With "agents" the review runs inside Claude (/devflow:review), not here.
 # One run with another reviewer or model: REVIEW_TOOL=opencode REVIEW_MODEL=<model> tools/review/run-review.sh 12
 # reviewer.policy "off" refuses; REVIEW_ONCE=1 runs one review anyway (the supervisor asked for it).
+# Several Codex accounts (CODEX_HOMES, or "codexHomes" in ~/.claude/devflow.json; see tools/review/usage.mjs):
+# before each batch the account with the most room (over REVIEW_MIN_LEFT percent, default 25, in both windows) is
+# picked and codex runs with CODEX_HOME set to it; a batch that hits the usage limit is tried once on the next account.
+# With one account nothing changes: codex runs with the shell's own CODEX_HOME.
 # Stops at the first failure (for example a usage limit) and says where.
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$REPO/docs/reviews"
@@ -29,6 +33,13 @@ fi
 if [ "$TOOL" != "codex" ] && [ "$TOOL" != "opencode" ]; then
   echo "reviewer is '$TOOL': this script runs codex or opencode only. Use /devflow:review in Claude."
   exit 1
+fi
+
+USAGE_JS="$REPO/tools/review/usage.mjs"
+MIN_LEFT="${REVIEW_MIN_LEFT:-25}"
+ACCOUNTS=1
+if [ "$TOOL" = "codex" ] && [ -f "$USAGE_JS" ]; then
+  ACCOUNTS="$(node "$USAGE_JS" --homes 2> /dev/null | grep -c .)"
 fi
 
 # Keep Windows out of standby while the batches (or a wait) run.
@@ -66,20 +77,42 @@ for N in "$@"; do
   ATTEMPT="$LOG/batch-$N.attempt.md"
   rm -f "$ATTEMPT"
   node "$REPO/tools/review/prompt.mjs" "$N" > "$PROMPT" || { rmdir "$LOG/batch-$N.lock"; exit 1; }
+  ACCOUNT=""
+  if [ "$TOOL" = "codex" ] && [ "${ACCOUNTS:-1}" -gt 1 ]; then
+    if ! ACCOUNT="$(node "$USAGE_JS" --pick "$MIN_LEFT")"; then
+      rmdir "$LOG/batch-$N.lock"
+      echo "Stopped before batch $N: no Codex account has room (node tools/review/usage.mjs lists them)."
+      exit 1
+    fi
+    export CODEX_HOME="$ACCOUNT"
+  fi
   BEFORE="$(git -C "$REPO" status --porcelain 2> /dev/null)"
-  echo "[$(date +%T)] batch $N start ($TOOL${MODEL:+, $MODEL})"
+  echo "[$(date +%T)] batch $N start ($TOOL${MODEL:+, $MODEL}${ACCOUNT:+, account $ACCOUNT})"
   if [ "$TOOL" = "codex" ]; then
     codex exec -s read-only ${MODEL:+-m "$MODEL"} -C "$REPO" --color never -o "$ATTEMPT" - < "$PROMPT" > "$LOG/batch-$N.log" 2>&1
+    RC=$?
+    # A usage limit on one of several accounts: try the next account once.
+    if [ $RC -ne 0 ] && [ -n "$ACCOUNT" ] && grep -qiE "hit your usage limit|usage_limit_reached" "$LOG/batch-$N.log"; then
+      if NEXT_ACCOUNT="$(node "$USAGE_JS" --pick "$MIN_LEFT" --skip "$ACCOUNT")"; then
+        echo "[$(date +%T)] batch $N hit the usage limit on $ACCOUNT; trying account $NEXT_ACCOUNT"
+        mv "$LOG/batch-$N.log" "$LOG/batch-$N.limit.log"
+        rm -f "$ATTEMPT"
+        ACCOUNT="$NEXT_ACCOUNT"
+        export CODEX_HOME="$ACCOUNT"
+        codex exec -s read-only ${MODEL:+-m "$MODEL"} -C "$REPO" --color never -o "$ATTEMPT" - < "$PROMPT" > "$LOG/batch-$N.log" 2>&1
+        RC=$?
+      fi
+    fi
   else
     # opencode: one batch at a time (parallel runs lock its database); stdin closed or it waits forever.
     # Its "plan" agent is read-only only as far as the user's opencode permissions say (see README).
     opencode run "Follow the instructions in the attached prompt file exactly. Output only the review report." \
       --agent plan ${MODEL:+-m "$MODEL"} --dir "$REPO" -f "$PROMPT" < /dev/null > "$ATTEMPT" 2> "$LOG/batch-$N.log"
+    RC=$?
   fi
-  RC=$?
   rmdir "$LOG/batch-$N.lock"
   AFTER="$(git -C "$REPO" status --porcelain 2> /dev/null)"
-  echo "[$(date +%T)] batch $N exit $RC (log: tools/review/logs/batch-$N.log)"
+  echo "[$(date +%T)] batch $N exit $RC${ACCOUNT:+ (account $ACCOUNT)} (log: tools/review/logs/batch-$N.log)"
   if [ "$BEFORE" != "$AFTER" ]; then
     echo "WARNING: the working tree changed while batch $N ran. A reviewer must only read: check git status before trusting it."
   fi

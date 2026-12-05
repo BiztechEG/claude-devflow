@@ -82,9 +82,11 @@ The global default for new projects is in `~/.claude/devflow.json`:
 
 Every key is optional. Without the file: reply language `en`, preset `none`, reviewer `codex`, no modules, host not chosen, squash merge, no coverage minimum. The scaffold's `--host none` and `--coverage none` override a default here.
 
+Two more keys belong to the machine, not to new projects: `"sessionCheck": false` mutes the SessionStart line (section 9), and `"codexHomes": ["~/.codex", "~/.codex-work"]` lists several Codex accounts, each its own `CODEX_HOME` folder logged in once with `CODEX_HOME=<folder> codex login`. The environment variable `CODEX_HOMES` (folders joined by `;` on Windows, `:` elsewhere) comes before `codexHomes`; with neither, the one account is `CODEX_HOME`, else `~/.codex`. `tools/review/usage.mjs` lists each account's figures and `run-review.sh` picks the account with the most room before each batch. The tools read only each folder's `sessions/`, never `auth.json`.
+
 The review defaults asked when the plugin is enabled (or changed with `/config`, or `/devflow:review-settings --global`) live in `~/.claude/settings.json` → `pluginConfigs["devflow@biztech"].options`: `review_policy` (`required` | `optional` | `off`), `reviewer` (`codex` | `opencode` | `agents`), `reviewer_model` (empty = the tool's default). They come before `defaultReviewer` and `defaultReviewerModel` here (a `reviewer_model` that is set, even empty, wins over `defaultReviewerModel`); a scaffold flag (`--review-policy`, `--reviewer`, `--model`) comes before both. A value that is not one of the choices is ignored. `scaffold.mjs --show-defaults` and `/devflow:review-settings --global` print the result and the ignored values.
 
-`.project/kit.json` is written by the kit, never by hand: `{ "kit": "devflow", "version": "0.7.0", "files": { "tools/board/build-board.mjs": "<hash>", … } }`, the kit version and, for each file under `tools/board/`, `tools/checks/` and `tools/review/`, a hash of the copy the kit wrote (line endings ignored). `/devflow:update` uses it to replace the files that are only older and to keep the ones edited in the project unless the supervisor says otherwise. Edits to those tools are allowed but are kept out of later kit updates until merged by hand.
+`.project/kit.json` is written by the kit, never by hand: `{ "kit": "devflow", "version": "0.8.0", "files": { "tools/board/build-board.mjs": "<hash>", … } }`, the kit version and, for each file under `tools/board/`, `tools/checks/` and `tools/review/`, a hash of the copy the kit wrote (line endings ignored). `/devflow:update` uses it to replace the files that are only older and to keep the ones edited in the project unless the supervisor says otherwise. Edits to those tools are allowed but are kept out of later kit updates until merged by hand.
 
 ## 3. Requirements (`docs/requirements.md`)
 
@@ -181,7 +183,7 @@ Notes or the rule it follows (see ADR-004).
 
 - `batches/N.txt`: the scope of batch N in plain English (what to review, which files or commits, what to skip).
 - `batch-N.md`: the reviewer's raw output, never edited.
-- `triage.md`: one section per batch; each finding is **accepted and fixed**, **supervisor decision**, **client question** or **rejected** with a reason.
+- `triage.md`: one section per batch; each finding is **accepted and fixed**, **supervisor decision**, **client question** or **rejected** with a reason. The batch row names the reviewer and model that ran, and with several Codex accounts the account folder (`run-review.sh` prints it).
 - Finding IDs: `RV<N>-01`, `RV<N>-02`, …
 
 ## 7. Modules
