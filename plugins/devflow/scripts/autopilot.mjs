@@ -206,7 +206,7 @@ Do card ${c.id} ("${c.title}") and nothing else, the way CLAUDE.md and docs/proc
 
 1. Read NEXT.md and the card. If the card is unclear, or needs a decision only the supervisor can take, ask once with AskUserQuestion (recommended option first) and wait for the answer. Never take a supervisor decision yourself; if they will not decide now, finish with result "needs-supervisor".
 2. Start it (/devflow:card start ${c.id}): status in-progress, a [start] log line, the branch ${c.id}-<slug> from main.
-3. Do the work. Tests as docs/testing.md says; \`node tools/checks/run-checks.mjs\` must pass. If it still fails after three honest attempts, finish with result "failed" and the reason. Never edit delivery.checks or the coverage floor, never skip hooks.
+3. Do the work. Tests as docs/testing.md says; \`node tools/checks/run-checks.mjs\` must pass. If it still fails after three honest attempts, finish with result "failed" and the reason. Never remove or weaken a check in delivery.checks or lower the coverage floor; add a check there only when this card's criteria ask for it. Never skip hooks.
 4. Finish it (/devflow:card done ${c.id}): every criterion checked (or moved, or not needed, with the reason), docs updated, the [done] log line (what was done, files, how to test), status review.
 5. Commit on the card branch as \`${c.id}: <what was done>\`: the supervisor allowed commits on this card's branch when they started the run. Never commit on main. Do not push and do not open a pull request: the review step does that.
 6. Work found on the way becomes a new card (/devflow:card new); it is not done here.
