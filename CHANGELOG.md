@@ -2,6 +2,14 @@
 
 Changes to the devflow plugin. Versions follow [Semantic Versioning](https://semver.org/); the version is `plugins/devflow/.claude-plugin/plugin.json` → `version`. Existing projects pick up tool changes with `/devflow:update`.
 
+## [Unreleased]
+
+### Added
+- `/devflow:autopilot` (optional, typed by the supervisor only): works through approved cards with a fresh background session per step (`claude --bg --remote-control`), the card session then the review session, and a hand-off at the end. Questions, push and pull request permissions and the merge question reach the Claude app; a declined merge, a failed step or a supervisor decision stops the run; a usage limit is waited out and the same session resumed; one run per project (a lock), and no new run while a session from the last one is still open. `plan`, `start`, `status`, `stop`; settings in `.project/config.json` → `autopilot`; state in `.project/autopilot/` (ignored).
+- Board: `build-board.mjs --json` prints the next card, the queue and every card as JSON (writes nothing); `--merged-only` counts only `done` cards as delivered.
+
+Existing projects get the board's `--json` with `/devflow:update`; the autopilot itself lives in the plugin.
+
 ## [0.8.1] - 2026-12-05
 
 Fixes from the review of 0.8.0 (several Codex accounts).

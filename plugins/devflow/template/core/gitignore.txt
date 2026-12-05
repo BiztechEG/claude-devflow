@@ -4,6 +4,9 @@ docs/board/board.html
 # Review run logs
 tools/review/logs/
 
+# Optional autopilot run state (/devflow:autopilot)
+.project/autopilot/
+
 # Personal Claude Code settings (plugins enabled per project, /devflow:machine-setup)
 .claude/settings.local.json
 

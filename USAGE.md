@@ -93,6 +93,15 @@ The review defaults chosen when the plugin was enabled come first; change them w
 - Routine work on Sonnet (`/model sonnet`); few sessions at once.
 - If Claude Code prints a `devflow:` line at session start, a context file is over budget (`/devflow:slim`) or the machine settings are missing (`/devflow:machine-setup`), or the last session may have ended without `/devflow:handoff` (cards changed after `NEXT.md` was written; a checkout can look the same). Mute it with `"sessionCheck": false` in `~/.claude/devflow.json`.
 
-## 8. After changing the kit
+## 8. Optional: autopilot
+
+For when you are away from the keyboard. Nothing changes unless you start it.
+
+1. On `main`, clean tree, checks passing: `/devflow:autopilot` lists the cards it would take and asks once.
+2. It works in the background: per card a "card" session, then a "review" session, each visible in the Claude app on your phone. Answer its questions there; each push or host pull request, and each merge, waits for your yes.
+3. `/devflow:autopilot status` shows where it is; `/devflow:autopilot stop` ends it after the current step. Do not work in the same folder while it runs.
+4. At the end a hand-off session updates `NEXT.md` and commits it on `main` (the one yes at the start covers that commit); `.project/autopilot/report.md` lists every step.
+
+## 9. After changing the kit
 
 Claude Code runs a cached copy of the plugin. After editing this repo, bump `version` in `plugins/devflow/.claude-plugin/plugin.json`, run `claude plugin marketplace update biztech` and `claude plugin update devflow@biztech`, then restart Claude Code.

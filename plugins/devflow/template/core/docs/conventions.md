@@ -73,6 +73,7 @@ Modules add files (for example `docs/questions.md` with the `client` module, `do
 | `delivery.checks` | list of commands | Run in order from the project root by `tools/checks/run-checks.mjs` before a pull request and before a merge; the first failure stops |
 | `delivery.coverage` | `null` or `{ "min": 80, "report": "TestResults/coverage", "file": "coverage.cobertura.xml" }` | Minimum line coverage, read from the Cobertura files named `file` under the folder `report` that the checks wrote during the run. Several reports are merged line by line (a file is its path under the report's `<source>`); reports with totals only are added up by their counts; a mix of the two fails |
 | `board.layers` | object | Layer keys allowed on cards, with their labels |
+| `autopilot` | optional: `{ "maxCards": 3, "sizes": ["S", "M"], "model": null, "push": "ask", "waitHours": 12 }` | Only for the optional `/devflow:autopilot` run. `maxCards`: most cards per run; `sizes`: card sizes it may take; `model`: the sessions' model (`null` = the default); `push`: `ask` (each push or host pull request after a yes from the phone) or `never`; `waitHours`: how long a step may wait on the supervisor before the run ends. Missing = these values; a bad value falls back with a note. The run keeps its state in `.project/autopilot/` (ignored) |
 
 The global default for new projects is in `~/.claude/devflow.json`:
 

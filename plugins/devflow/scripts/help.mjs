@@ -48,6 +48,9 @@ const GROUPS = [
     ['release [version]', 'version, CHANGELOG section and tag', 'نسخة جديدة: رقم وقسم في CHANGELOG وtag'],
     ['help', 'this list and where the project stands', 'القائمة دي، والمشروع واقف فين'],
   ]],
+  ['Optional (you type it)', 'اختياري (بتكتبه إنت)', [
+    ['autopilot plan|start|status|stop', 'unattended run over approved cards: a fresh background session per step; you answer from the Claude app', 'تشغيل من غير ما تقعد على الجهاز لكروت إنت وافقت عليها: session جديدة في الخلفية لكل خطوة، وإنت بترد من تطبيق Claude'],
+  ]],
   ['Automatic', 'بيشتغلوا لوحدهم', [
     ['deep', 'Claude raises the effort to xhigh for a hard task (this turn only)', 'Claude بيرفع الـ effort لـ xhigh في المهمة الصعبة (الـ turn ده بس)'],
     ['quick', 'Claude lowers the effort to low for a small task (this turn only)', 'Claude بينزّل الـ effort لـ low في المهمة البسيطة (الـ turn ده بس)'],

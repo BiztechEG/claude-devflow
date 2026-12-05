@@ -963,5 +963,30 @@ if (bashV.status === 0 && (process.platform !== 'win32' || /msys|cygwin/i.test(b
 } else console.log('SKIP  run-review accounts: no Git Bash on PATH');
 
 }
+
+// ── board --json and --merged-only (for the autopilot) ──
+{
+  const bj = join(SCR, 'b10-json');
+  scaffold(bj);
+  const page = join(bj, 'docs/board/board.html');
+  if (existsSync(page)) rmSync(page);
+  writeFileSync(join(bj, 'docs/board/cards/91-wrk.md'), [
+    '---', 'id: WRK', 'title: Work', 'order: 91', 'kind: work', 'description: Test cards.', '---', '',
+    '## WRK-01 · First', '> status: review | priority: P0 | layer: core | size: S | phase: 0', '', '- [x] Done', '',
+    '## WRK-02 · Second', '> status: todo | priority: P0 | layer: core | size: S | phase: 0 | depends: WRK-01', '', '- [ ] Open', '',
+  ].join('\n'));
+  const js = (...a) => { const r = board(bj, '--json', ...a); try { return { r, j: JSON.parse(r.stdout) }; } catch { return { r, j: null }; } };
+  const a = js();
+  const card = (j, id) => j?.cards.find((c) => c.id === id);
+  ok(a.r.status === 0 && a.j && a.j.mergedOnly === false && Array.isArray(a.j.queue) && a.j.warnings.length === 0 && a.j.cards.length > 2, `board --json: stdout is only JSON, no warnings (exit ${a.r.status})`);
+  ok(a.j?.next === 'WRK-02' && card(a.j, 'WRK-02').ready === true && card(a.j, 'WRK-02').waitingOn.length === 0, `board --json: a card whose dependency is in review is ready (next ${a.j?.next})`);
+  ok(!existsSync(page), 'board --json: the page is not written');
+  const m = js('--merged-only');
+  ok(m.j?.mergedOnly === true && m.j.next !== 'WRK-02' && card(m.j, 'WRK-02').ready === false && card(m.j, 'WRK-02').waitingOn.join() === 'WRK-01' && !m.j.queue.includes('WRK-02'), `board --json --merged-only: a dependency in review still holds the card (next ${m.j?.next})`);
+  const md = readFileSync(join(bj, 'docs/board/cards/91-wrk.md'), 'utf8');
+  writeFileSync(join(bj, 'docs/board/cards/91-wrk.md'), md.replace('status: review', 'status: done'));
+  const d = js('--merged-only');
+  ok(d.j?.next === 'WRK-02' && card(d.j, 'WRK-02').ready === true, `board --json --merged-only: a done dependency frees it (next ${d.j?.next})`);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

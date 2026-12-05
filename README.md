@@ -112,7 +112,15 @@ Every request carries `CLAUDE.md` (with its imports) and the conversation so far
 - **Effort per task.** `/devflow:machine-setup --effort medium` makes medium the everyday default. Claude then raises it to `xhigh` for one turn before a hard task (`devflow:deep`: design, a hidden bug, security, migrations, a large refactor) and lowers it to `low` before a small one (`devflow:quick`); `/devflow:review`, `/devflow:kickoff` and `/devflow:slim` run at `high`, `/devflow:summary`, `/devflow:doctor` and `/devflow:help` at `low`. A new project's `CLAUDE.md` has a one-line rule that makes Claude reach for both skills; `/devflow:update` offers it to older projects. `CLAUDE_CODE_EFFORT_LEVEL` beats all of these: `/devflow:doctor` warns when it is set.
 - **One card, one conversation.** When a card is finished or merged, Claude ends with "`/devflow:handoff`, then `/clear`", and the SessionStart line points it out when cards changed after `NEXT.md` was last written (a hint: a checkout can look the same). Claude cannot clear the conversation or open a new one: you type `/clear`.
 
-## Language
+## Optional: autopilot
+
+The main way stays one card per interactive session. When you are away from the keyboard, `/devflow:autopilot` can work through cards you approve, one at a time:
+
+- A runner on your machine starts a fresh background session (`claude --bg --remote-control`) for each step: the **card** session (branch, work, tests, checks, commit on the branch), then the **review** session (pull request, review, triage, fixes, merge).
+- Questions, permission prompts and the merge question reach the Claude app on your phone. Each push or pull request on the host waits for your yes there, and each merge waits for an explicit "Merge".
+- A declined merge, a failed step or a decision only you can take stops the run; a usage limit is waited out and the same session resumed. A hand-off session closes the run.
+- `plan` shows the cards it would take (todo, each dependency merged or earlier in the run, sizes S and M, at most 3 by default); `start` asks for one yes; `status` and `stop` follow it. Settings: `.project/config.json` → `autopilot`. Needs Claude Code 2.1.337 or later signed in with a claude.ai account, and the project folder trusted.
+
 
 Project files, code and commits are always in English. `replyLanguage` in the project's `.project/config.json` sets the language of Claude's messages, the review reports and the board page: `ar-eg` (Egyptian Arabic with English technical terms) or `en` (all English). It is not asked at kickoff: the default comes from `~/.claude/devflow.json` and can be switched any time with `/devflow:set-language`.
 
