@@ -91,8 +91,9 @@ for N in "$@"; do
   if [ "$TOOL" = "codex" ]; then
     codex exec -s read-only ${MODEL:+-m "$MODEL"} -C "$REPO" --color never -o "$ATTEMPT" - < "$PROMPT" > "$LOG/batch-$N.log" 2>&1
     RC=$?
-    # A usage limit on one of several accounts: try the next account once.
-    if [ $RC -ne 0 ] && [ -n "$ACCOUNT" ] && grep -qiE "hit your usage limit|usage_limit_reached" "$LOG/batch-$N.log"; then
+    # A usage limit on one of several accounts: try the next account once. Only the end of the log counts: the
+    # rest is the reviewer's transcript, which may quote the same words from the files it read.
+    if [ $RC -ne 0 ] && [ -n "$ACCOUNT" ] && tail -n 10 "$LOG/batch-$N.log" | grep -qiE "hit your usage limit|usage_limit_reached"; then
       if NEXT_ACCOUNT="$(node "$USAGE_JS" --pick "$MIN_LEFT" --skip "$ACCOUNT")"; then
         echo "[$(date +%T)] batch $N hit the usage limit on $ACCOUNT; trying account $NEXT_ACCOUNT"
         mv "$LOG/batch-$N.log" "$LOG/batch-$N.limit.log"

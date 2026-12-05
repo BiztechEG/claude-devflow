@@ -22,7 +22,7 @@ import { policyOf, RULE_RE } from './review-policy.mjs';
 import { readSettings, userSettingsFile, readDefaults, reviewDefaults } from './user-settings.mjs';
 import { missingSettings, WANTED_ENV, handoffDue } from './session-check.mjs';
 import { claude, versionOf, atLeast, MIN_FORCE } from './claude-cli.mjs';
-import { codexHomes } from '../template/core/tools/review/usage.mjs';
+import { codexHomes, isDir } from '../template/core/tools/review/usage.mjs';
 
 const argv = process.argv.slice(2);
 const usage = 'Options: --target <dir> --json --no-tools';
@@ -85,11 +85,11 @@ function machine() {
 
   // Several Codex accounts (tools/review/usage.mjs): only folder names, never auth.json.
   const ch = codexHomes();
-  if (ch.problem) rows.push(row('warn', ch.problem, 'make "codexHomes" a list of folders in ~/.claude/devflow.json'));
+  if (ch.problem) rows.push(row('warn', ch.problem, 'list the Codex account folders in CODEX_HOMES or as "codexHomes" in ~/.claude/devflow.json'));
   if (ch.from !== 'default' && ch.from !== 'CODEX_HOME') {
     rows.push(row('info', `Codex accounts: ${ch.homes.length} (${ch.from === 'CODEX_HOMES' ? 'CODEX_HOMES' : '"codexHomes" in devflow.json'}): ${ch.homes.join(', ')}`));
     for (const h of ch.homes) {
-      if (!existsSync(h)) rows.push(row('warn', `Codex account folder not found: ${h}`, `CODEX_HOME=${h} codex login, or fix the list`));
+      if (!isDir(h)) rows.push(row('warn', `Codex account folder not found (or not a folder): ${h}`, `CODEX_HOME=${h} codex login, or fix the list`));
     }
   }
   return rows;

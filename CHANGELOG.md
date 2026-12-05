@@ -2,6 +2,20 @@
 
 Changes to the devflow plugin. Versions follow [Semantic Versioning](https://semver.org/); the version is `plugins/devflow/.claude-plugin/plugin.json` → `version`. Existing projects pick up tool changes with `/devflow:update`.
 
+## [0.8.1] - 2026-12-05
+
+Fixes from the review of 0.8.0 (several Codex accounts).
+
+### Fixed
+- `usage.mjs`: an account with figures for only one of the two windows has unknown room. It is picked after the accounts with full figures, and never when the window it has is at or under the limit (before, the missing window was ignored and the account could win over one with full figures).
+- `usage.mjs`: an account whose session files cannot be read (for example `sessions` is a file) is reported as unreadable and never picked; the other accounts are still picked (before, it stopped the pick for every account). `--skip` accounts are no longer read at all.
+- `usage.mjs` and `/devflow:doctor`: a path that is a file, not a folder, is not an account: never picked, and doctor warns "not found (or not a folder)".
+- `run-review.sh`: the usage-limit retry looks only at the last lines of the codex log. The rest of the log is the reviewer's transcript, which may quote the same words from a file it read.
+- `usage.mjs`: the `run-review.sh --at HH:MM` hint is rounded up to the next minute, so the wait never ends before the reset.
+- `usage.mjs` and `/devflow:doctor`: a `CODEX_HOMES` or `"codexHomes"` with no folder in it (for example `";"` or `[]`) is reported and the next source is used, instead of zero accounts.
+
+Existing projects get the fixed `usage.mjs` and `run-review.sh` with `/devflow:update`.
+
 ## [0.8.0] - 2026-12-05
 
 Several Codex accounts for the review tools.

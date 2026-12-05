@@ -20,18 +20,27 @@ const SEP = process.platform === 'win32' ? ';' : ':';
 const expand = (p) => resolve(/^~(?=$|[\\/])/.test(p) ? homedir() + p.slice(1) : p);
 const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 
-/** The account folders and where the list came from: { homes, from, problem }. */
+/** True for an existing folder (a file of that name is not an account). */
+export const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+
+/** The account folders and where the list came from: { homes, from, problem }. A list with no folder in it is ignored. */
 export function codexHomes(env = process.env) {
   const uniq = (list) => list.map((s) => s.trim()).filter(Boolean).map(expand).filter((h, i, a) => a.findIndex((x) => same(x, h)) === i);
-  if (env.CODEX_HOMES?.trim()) return { homes: uniq(env.CODEX_HOMES.split(SEP)), from: 'CODEX_HOMES', problem: null };
-  const file = join(homedir(), '.claude', 'devflow.json');
   let problem = null;
+  const note = (p) => { problem = problem ? `${problem}; ${p}` : p; };
+  if (env.CODEX_HOMES?.trim()) {
+    const homes = uniq(env.CODEX_HOMES.split(SEP));
+    if (homes.length) return { homes, from: 'CODEX_HOMES', problem: null };
+    note('CODEX_HOMES lists no folder (ignored)');
+  }
+  const file = join(homedir(), '.claude', 'devflow.json');
   if (existsSync(file)) {
     try {
       const list = JSON.parse(readFileSync(file, 'utf8') || '{}').codexHomes;
-      if (Array.isArray(list) && list.length && list.every((s) => typeof s === 'string')) return { homes: uniq(list), from: file, problem: null };
-      if (list !== undefined) problem = `${file}: "codexHomes" is not a list of folders (ignored)`;
-    } catch (e) { problem = `${file} is not valid JSON (${e.message})`; }
+      const homes = Array.isArray(list) && list.every((s) => typeof s === 'string') ? uniq(list) : [];
+      if (homes.length) return { homes, from: file, problem };
+      if (list !== undefined) note(`${file}: "codexHomes" is not a list of folders (ignored)`);
+    } catch (e) { note(`${file} is not valid JSON (${e.message})`); }
   }
   return { homes: [env.CODEX_HOME?.trim() ? expand(env.CODEX_HOME.trim()) : join(homedir(), '.codex')], from: env.CODEX_HOME?.trim() ? 'CODEX_HOME' : 'default', problem };
 }
@@ -73,15 +82,17 @@ function lastFigures(home) {
 }
 
 const fmt = (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-const hhmm = (t) => { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+// Rounded up to the next whole minute, so `--at` never wakes before the reset.
+const hhmm = (t) => { const d = new Date(Math.ceil(t / 60) * 60000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 /**
- * One account: { home, state: 'missing'|'no-sessions'|'no-figures'|'ok', windows: [{ name, used, left, reset, when }],
- * room } where room is what is left of the tighter window (null when unknown).
+ * One account: { home, state: 'missing'|'unreadable'|'no-sessions'|'no-figures'|'ok', windows: [{ name, used, left, reset, when }],
+ * room } where room is what is left of the tighter window; null when unknown, also when one of the two windows has no figures.
  */
 export function accountUsage(home, now = Date.now() / 1000) {
-  if (!existsSync(home)) return { home, state: 'missing', windows: [], room: null };
-  const last = lastFigures(home);
+  if (!isDir(home)) return { home, state: 'missing', windows: [], room: null };
+  let last;
+  try { last = lastFigures(home); } catch (e) { return { home, state: 'unreadable', error: e.code ?? e.message, windows: [], room: null }; }
   if (typeof last === 'string') return { home, state: last, windows: [], room: null };
   const windows = [];
   for (const [name, key] of [['5-hour', 'primary'], ['weekly', 'secondary']]) {
@@ -92,7 +103,7 @@ export function accountUsage(home, now = Date.now() / 1000) {
     if (reset && reset <= now) used = 0; // the window has reset since these figures
     windows.push({ name, used, left: 100 - used, reset: reset && reset > now ? reset : null, when: reset && reset > now ? fmt(reset) : 'already reset' });
   }
-  return { home, state: 'ok', windows, room: windows.length ? Math.min(...windows.map((w) => w.left)) : null };
+  return { home, state: 'ok', windows, room: windows.length === 2 ? Math.min(...windows.map((w) => w.left)) : null };
 }
 
 /** When an account with too little room has room again: the latest reset among its windows at or under min. */
@@ -101,13 +112,17 @@ const freeAt = (a, min) => {
   return low.some((w) => !w.reset) ? null : Math.max(...low.map((w) => w.reset));
 };
 
-/** The folder to use, or null with the earliest time one has room again: { home, earliest }. */
+/**
+ * The folder to use, or null with the earliest time one has room again: { home, earliest }.
+ * Known room above min first; then an account with unknown room, unless a window it does have is at or under min.
+ */
 export function pick(accounts, min, skip = []) {
-  const usable = accounts.filter((a) => a.state !== 'missing' && !skip.some((s) => same(expand(s), a.home)));
+  const usable = accounts.filter((a) => !['missing', 'unreadable'].includes(a.state) && !skip.some((s) => same(expand(s), a.home)));
+  const blocked = (a) => a.windows.some((w) => w.left <= min);
   const known = usable.filter((a) => a.room != null).sort((a, b) => b.room - a.room);
-  const best = known.find((a) => a.room > min) ?? usable.find((a) => a.room == null);
+  const best = known.find((a) => a.room > min) ?? usable.find((a) => a.room == null && !blocked(a));
   if (best) return { home: best.home, earliest: null };
-  const times = known.map((a) => freeAt(a, min)).filter(Boolean);
+  const times = usable.filter(blocked).map((a) => freeAt(a, min)).filter(Boolean);
   return { home: null, earliest: times.length ? Math.min(...times) : null };
 }
 
@@ -127,7 +142,8 @@ function main(argv) {
     const min = Number(opt('pick'));
     if (!Number.isFinite(min) || min < 0 || min >= 100) { console.error('--pick needs a percent from 0 to 99'); return 2; }
     const skip = argv.flatMap((a, i) => (a === '--skip' && argv[i + 1] ? [argv[i + 1]] : []));
-    const r = pick(homes.map((h) => accountUsage(h)), min, skip);
+    // Skipped accounts are never read.
+    const r = pick(homes.filter((h) => !skip.some((s) => same(expand(s), h))).map((h) => accountUsage(h)), min);
     if (r.home) { console.log(r.home); return 0; }
     console.error(`No Codex account has more than ${min}% left in both windows${skip.length ? ` (skipped: ${skip.join(', ')})` : ''}.${r.earliest
       ? ` The earliest reset is ${fmt(r.earliest)}${r.earliest - Date.now() / 1000 < 86400 ? ` (run-review.sh --at ${hhmm(r.earliest)} <batch>)` : ''}.`
@@ -139,6 +155,7 @@ function main(argv) {
   if (homes.length === 1) {
     const a = accountUsage(homes[0]);
     if (a.state === 'missing' || a.state === 'no-sessions') { console.log('No Codex session files found.'); return 0; }
+    if (a.state === 'unreadable') { console.log(`Codex session files could not be read (${a.error}).`); return 0; }
     if (a.state === 'no-figures') { console.log('No Codex usage figures found.'); return 0; }
     for (const l of lines(a)) console.log(l);
     const lowest = a.windows.reduce((m, w) => (!m || w.left < m.left ? w : m), null);
@@ -149,9 +166,13 @@ function main(argv) {
   const accounts = homes.map((h) => accountUsage(h));
   for (const a of accounts) {
     console.log(`account ${a.home}`);
-    if (a.state === 'missing') console.log('  folder not found: log in with CODEX_HOME=<folder> codex login');
+    if (a.state === 'missing') console.log('  folder not found (or not a folder): log in with CODEX_HOME=<folder> codex login');
+    else if (a.state === 'unreadable') console.log(`  session files could not be read (${a.error}): never picked`);
     else if (a.state !== 'ok' || !a.windows.length) console.log('  usage unknown (no Codex usage figures yet, for example a fresh login): picked last');
-    else for (const l of lines(a)) console.log(`  ${l}`);
+    else {
+      for (const l of lines(a)) console.log(`  ${l}`);
+      if (a.room == null) console.log('  one window has no figures: picked after the accounts with full figures');
+    }
   }
   const known = accounts.filter((a) => a.room != null).sort((x, y) => y.room - x.room);
   if (known.length) console.log(`  -> most room: ${known[0].home} (${Math.round(known[0].room)}% left in its tighter window). A batch goes only on an account whose room is above its estimate: small batch about 5-15%, normal 15-25%. run-review.sh picks the account by itself.`);

@@ -1,6 +1,6 @@
 {
   "name": "devflow",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "One way of working for every project: requirements with IDs, ADRs, a Markdown board, independent review, NEXT.md hand-off, releases, and checks that keep Claude Code usage down.",
   "author": { "name": "Biztech" },
   "userConfig": {
